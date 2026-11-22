@@ -135,7 +135,7 @@
         $('reportsList').innerHTML = ps.map(p => {
             const cuts = state.cuts.filter(c => c.providerId === p.id && c.date?.startsWith(m));
             const total = cuts.reduce((s, c) => s + cutTotal(c), 0);
-            return `<article class="report-card"><div class="provider-icon">▧</div><div class="provider-main"><h3>${escapeHTML(p.name)}</h3><p>${cuts.length} cortes · ${cuts.reduce((s,c)=>s+Number(c.pieces||0),0)} prendas · ${money(total)}</p></div><button class="primary" data-pdf="${p.id}" ${cuts.length?'':'disabled'}>Compartir PDF ↗</button></article>`;
+            return `<article class="report-card"><div class="provider-icon">▧</div><div class="provider-main"><h3>${escapeHTML(p.name)}</h3><p>${cuts.length} cortes · ${cuts.reduce((s,c)=>s+Number(c.pieces||0),0)} prendas · ${money(total)}</p></div><div class="report-actions"><button type="button" class="secondary" data-pdf-view="${p.id}" ${cuts.length?'':'disabled'}>Ver PDF</button><button type="button" class="primary" data-pdf-share="${p.id}" ${cuts.length?'':'disabled'}>Compartir PDF ↗</button></div></article>`;
         }).join('');
         $('emptyReports').classList.toggle('hidden', ps.length > 0);
         if (!ps.length) $('reportsList').innerHTML = '';
@@ -218,7 +218,7 @@
         pendingConfirm = null;
     }
 
-    async function exportPDF(providerId, qrKey = 'sergio') {
+    async function exportPDF(providerId, qrKey = 'sergio', mode = 'share') {
         const provider = getProvider(providerId),
             m = $('monthFilter').value;
         const cuts = state.cuts.filter(c => c.providerId === providerId && c.date?.startsWith(m)).sort((a, b) => a.date.localeCompare(b.date));
@@ -362,9 +362,21 @@
         });
         const safe = provider.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '');
         const filename = `informe-${safe}-${m}.pdf`;
+        const blob = doc.output('blob');
+        if (mode === 'view') {
+            const url = URL.createObjectURL(blob);
+            const win = window.open(url, '_blank');
+            if (!win) {
+                doc.save(filename);
+                showToast('No se pudo abrir pestaña; se descargó el PDF.');
+            } else {
+                showToast('PDF abierto.');
+                setTimeout(() => URL.revokeObjectURL(url), 60000);
+            }
+            return;
+        }
         // Compartir si es posible (WhatsApp, Messenger, etc.), si no descargar
         try {
-            const blob = doc.output('blob');
             const file = new File([blob], filename, { type: 'application/pdf' });
             if (navigator.canShare && navigator.canShare({ files: [file] })) {
                 await navigator.share({
@@ -535,8 +547,12 @@
         }
     });
     $('reportsList').addEventListener('click', e => {
+        const viewBtn = e.target.closest('[data-pdf-view]');
+        if (viewBtn) { openQrChoice(viewBtn.dataset.pdfView, 'view'); return; }
+        const shareBtn = e.target.closest('[data-pdf-share]');
+        if (shareBtn) { openQrChoice(shareBtn.dataset.pdfShare, 'share'); return; }
         const b = e.target.closest('[data-pdf]');
-        if (b) openQrChoice(b.dataset.pdf);
+        if (b) openQrChoice(b.dataset.pdf, 'share');
     });
     $('closeConfirm').addEventListener('click', closeConfirm);
     $('confirmNo').addEventListener('click', closeConfirm);
@@ -563,13 +579,16 @@
 
 
     let pendingPdfProviderId = null;
-    function openQrChoice(providerId) {
+    let pendingPdfMode = 'share';
+    function openQrChoice(providerId, mode = 'share') {
         pendingPdfProviderId = providerId;
+        pendingPdfMode = mode === 'view' ? 'view' : 'share';
         const modal = $('qrChoiceModal');
         if (modal) modal.classList.remove('hidden');
     }
     function closeQrChoice() {
         pendingPdfProviderId = null;
+        pendingPdfMode = 'share';
         const modal = $('qrChoiceModal');
         if (modal) modal.classList.add('hidden');
     }
@@ -581,8 +600,9 @@
         btn.addEventListener('click', () => {
             const qr = btn.dataset.qr;
             const pid = pendingPdfProviderId;
+            const mode = pendingPdfMode || 'share';
             closeQrChoice();
-            if (pid) exportPDF(pid, qr);
+            if (pid) exportPDF(pid, qr, mode);
         });
     });
 
