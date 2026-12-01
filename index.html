@@ -75,7 +75,7 @@
       <button type="button" class="secondary" id="importDataBtn">Importar copia de seguridad</button>
       <input type="file" id="importDataFile" accept=".json,application/json" hidden>
     </div>
-    <p class="storage-help">La importación agrega registros sin borrar ni reemplazar los actuales. La copia exportada incluye las fotografías.</p>
+    <p class="storage-help">Cada celular conserva sus propios datos. La importación agrega registros sin borrar ni reemplazar los actuales. La copia exportada incluye las fotografías.</p>
   </section>
 
   <footer><span>SY CROP · Moda femenina</span><span>Datos guardados de forma local en este dispositivo</span></footer>
@@ -92,7 +92,7 @@
         <label>Cantidad de prendas<input id="cutPieces" type="number" min="1" step="1" required placeholder="120"></label>
         <label>Precio por prenda (R$)<input id="cutPrice" type="number" min="0" step="0.01" required placeholder="2,50"></label>
         <div class="total-preview full"><span>Total de este corte</span><strong id="cutTotal">R$ 0,00</strong></div>
-        <label class="full">Foto del modelo <span class="optional">(opcional)</span><input id="cutPhoto" type="file" accept="image/*"><small>La imagen se guarda en este dispositivo mediante IndexedDB y se comprime automáticamente conservando buena calidad.</small></label>
+        <label class="full">Foto del modelo <span class="optional">(opcional)</span><input id="cutPhoto" type="file" accept="image/*"><small>La imagen se guarda localmente en este dispositivo y se comprime automáticamente conservando buena calidad.</small></label>
         <div id="photoPreviewWrap" class="photo-preview-wrap full hidden"><img id="photoPreview" alt="Vista previa del modelo"><button id="removePhoto" class="text-btn" type="button">Quitar foto</button></div>
       </div>
       <div class="modal-actions"><button type="button" class="secondary" id="cancelCut">Cancelar</button><button type="submit" class="primary">Guardar corte</button></div>
