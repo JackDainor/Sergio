@@ -34,3 +34,9 @@ body.dark{--bg:#111a16;--surface:#19251f;--text:#e6eee9;--muted:#9aaca2;--line:#
   .storage-head{flex-direction:column;align-items:stretch}
   .storage-head .secondary{width:100%}
 }
+
+.storage-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:13px}
+.storage-actions button{flex:1 1 190px}
+.storage-actions button:disabled{opacity:.65;cursor:default}
+.storage-help{font-size:11px;color:var(--muted);line-height:1.5;margin:9px 0 0}
+@media(max-width:680px){.storage-actions{flex-direction:column}.storage-actions button{width:100%;flex:auto}}
