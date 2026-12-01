@@ -441,7 +441,7 @@
         const totalPieces = cuts.reduce((sum, c) => sum + (Number(c.pieces) || 0), 0);
         const totalMoney = cuts.reduce((sum, c) => sum + cutTotal(c), 0);
         const pageCount = Math.ceil(cuts.length / cutsPerPage);
-        function drawHeader() {
+        function drawHeader(currentPage) {
             let y = 10;
             doc.setFillColor(25, 59, 50);
             doc.roundedRect(margin, y, pageW - margin * 2, 23, 2, 2, 'F');
@@ -510,7 +510,7 @@
         for (let page = 0; page < pageCount; page++) {
             if (page > 0) doc.addPage();
             const currentPage = page + 1;
-            let y = drawHeader();
+            let y = drawHeader(currentPage);
             const pageCuts = cuts.slice(page * cutsPerPage, (page + 1) * cutsPerPage);
             pageCuts.forEach((c, index) => {
                 const globalIndex = page * cutsPerPage + index;
