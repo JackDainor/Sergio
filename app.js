@@ -26,11 +26,24 @@
     function dbPut(value,key='main'){return new Promise((resolve,reject)=>{const tx=db.transaction(DB_STORE,'readwrite');tx.objectStore(DB_STORE).put(value,key);tx.oncomplete=()=>resolve(true);tx.onerror=()=>reject(tx.error||new Error('Error IndexedDB'));tx.onabort=()=>reject(tx.error||new Error('Guardado cancelado'));});}
     function validState(x){return x&&Array.isArray(x.providers)&&Array.isArray(x.cuts);}
     async function initializeStorage(){
-      try{db=await openDatabase();const saved=await dbGet('main');if(validState(saved)){state=saved;return;}
-        let legacy=null;try{legacy=JSON.parse(localStorage.getItem(STORE_KEY));}catch(e){console.warn('No se pudo leer la copia local',e);}
-        if(validState(legacy)){await dbPut(legacy,'main');state=legacy;console.info('Migración completada. localStorage original conservado.');return;}
-        state={providers:[],cuts:[],theme:'light'};await dbPut(state,'main');
-      }catch(error){console.error('IndexedDB no disponible; se mantiene el almacenamiento antiguo',error);storageMode='localstorage';try{const legacy=JSON.parse(localStorage.getItem(STORE_KEY));if(validState(legacy))state=legacy;}catch(_){}showToast('No se pudo activar IndexedDB. Tus datos originales siguen intactos.');}
+      let legacy=null;
+      try{legacy=JSON.parse(localStorage.getItem(STORE_KEY));}catch(e){console.warn('No se pudo leer la copia local',e);}
+      try{
+        db=await openDatabase();
+        const saved=await dbGet('main');
+        if(validState(saved)){state=saved;storageMode='indexeddb';return;}
+        if(saved!==undefined){throw new Error('La base IndexedDB contiene datos no reconocidos; no se sobrescribió.');}
+        if(validState(legacy)){state=legacy;storageMode='localstorage';return;}
+        state={providers:[],cuts:[],theme:'light'};
+        await dbPut(state,'main');
+        storageMode='indexeddb';
+      }catch(error){
+        console.error('IndexedDB no disponible; se conserva el almacenamiento anterior',error);
+        storageMode='localstorage';
+        if(validState(legacy))state=legacy;
+        else state={providers:[],cuts:[],theme:'light'};
+        showToast('Tus datos siguen en el almacenamiento original. Puedes exportar una copia antes de migrar.');
+      }
     }
     function save(){const snapshot=JSON.parse(JSON.stringify(state));const task=saveQueue.then(async()=>{if(storageMode==='indexeddb'&&db)await dbPut(snapshot,'main');else localStorage.setItem(STORE_KEY,JSON.stringify(snapshot));await updateStorageBar();return true;}).catch(error=>{console.error('Error guardando SY CROP',error);showToast('No se pudo guardar. Revisa el espacio disponible y no cierres la aplicación.');return false;});saveQueue=task;return task;}
     function formatMB(bytes){return(bytes/(1024*1024)).toFixed(2).replace('.',',')+' MB';}
@@ -39,6 +52,106 @@
       const pct=quota?Math.min(100,Math.round(used/quota*100)):0;fill.style.width=pct+'%';fill.classList.toggle('warn',pct>=70&&pct<90);fill.classList.toggle('danger',pct>=90);
       label.textContent=`${formatMB(used)} usados de ${formatMB(quota)} · ${pct}% del espacio del sitio · ${photos} foto(s) · ${storageMode==='indexeddb'?'IndexedDB':'almacenamiento antiguo'}`;
     }
+    function cloneState(value){return JSON.parse(JSON.stringify(value));}
+    function makeBackup(data=state){
+      return {app:'SY CROP',format:'sy-crop-backup',version:1,exportedAt:new Date().toISOString(),data:cloneState(data)};
+    }
+    function downloadJson(payload,filename){
+      const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement('a');a.href=url;a.download=filename;
+      document.body.appendChild(a);a.click();a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),1500);
+    }
+    function exportBackup(){
+      const stamp=new Date().toISOString().replace(/[:.]/g,'-');
+      downloadJson(makeBackup(),`sy-crop-respaldo-${stamp}.json`);
+      showToast('Copia de seguridad preparada. Guárdala en un lugar seguro.');
+    }
+    function newId(){return crypto.randomUUID?crypto.randomUUID():('id-'+Date.now()+'-'+Math.random().toString(16).slice(2));}
+    function mergeStates(base,incoming){
+      const result=cloneState(validState(base)?base:{providers:[],cuts:[],theme:'light'});
+      const providerIds=new Map();
+      for(const p of incoming.providers){
+        if(!p||typeof p.id!=='string'||typeof p.name!=='string')continue;
+        const sameId=result.providers.find(x=>x.id===p.id);
+        if(sameId){
+          if(sameId.name===p.name){providerIds.set(p.id,sameId.id);continue;}
+          const replacement={...p,id:newId()};
+          result.providers.push(replacement);providerIds.set(p.id,replacement.id);continue;
+        }
+        result.providers.push({...p});providerIds.set(p.id,p.id);
+      }
+      const existingCutIds=new Set(result.cuts.map(c=>c.id));
+      for(const c of incoming.cuts){
+        if(!c||typeof c.id!=='string'||existingCutIds.has(c.id))continue;
+        const mappedProvider=providerIds.get(c.providerId)||result.providers.find(p=>p.id===c.providerId)?.id;
+        if(!mappedProvider)continue;
+        result.cuts.push({...c,providerId:mappedProvider});
+        existingCutIds.add(c.id);
+      }
+      if(!result.theme&&incoming.theme)result.theme=incoming.theme;
+      return result;
+    }
+    function dbPutMany(entries){
+      return new Promise((resolve,reject)=>{
+        if(!db){reject(new Error('IndexedDB no está abierta'));return;}
+        const tx=db.transaction(DB_STORE,'readwrite'),store=tx.objectStore(DB_STORE);
+        entries.forEach(item=>store.put(item.value,item.key));
+        tx.oncomplete=()=>resolve(true);
+        tx.onerror=()=>reject(tx.error||new Error('No se pudo guardar la copia en IndexedDB'));
+        tx.onabort=()=>reject(tx.error||new Error('Transacción cancelada'));
+      });
+    }
+    async function migrateToIndexedDB(){
+      const btn=$('migrateDataBtn');
+      if(storageMode==='indexeddb'){showToast('Este dispositivo ya está usando IndexedDB.');return;}
+      if(btn){btn.disabled=true;btn.textContent='Protegiendo datos…';}
+      try{
+        await saveQueue;
+        let legacy;
+        try{legacy=JSON.parse(localStorage.getItem(STORE_KEY));}catch(_){throw new Error('No se pudo leer el almacenamiento original.');}
+        if(!validState(legacy))throw new Error('No se encontraron datos válidos para migrar.');
+        if(!db)db=await openDatabase();
+        const current=await dbGet('main');
+        const source=validState(current)?mergeStates(current,legacy):cloneState(legacy);
+        const backupKey='backup-before-migration-'+Date.now();
+        const backup=makeBackup(legacy);
+        await dbPutMany([{key:backupKey,value:backup},{key:'main',value:source}]);
+        const [verified,verifiedBackup]=await Promise.all([dbGet('main'),dbGet(backupKey)]);
+        if(!validState(verified)||JSON.stringify(verified)!==JSON.stringify(source)||!verifiedBackup||!validState(verifiedBackup.data)||JSON.stringify(verifiedBackup.data)!==JSON.stringify(legacy)){
+          throw new Error('La verificación no coincidió. El almacenamiento original se mantiene intacto.');
+        }
+        state=verified;storageMode='indexeddb';
+        try{if(navigator.storage?.persist)await navigator.storage.persist();}catch(_){}
+        await updateStorageBar();renderAll();
+        showToast('¡Migración verificada! Tus datos originales siguen conservados.');
+      }catch(error){
+        console.error('Migración SY CROP fallida',error);
+        showToast(error.message||'No se pudo migrar. Tus datos originales siguen intactos.');
+      }finally{
+        if(btn){btn.disabled=storageMode==='indexeddb';btn.textContent=storageMode==='indexeddb'?'Datos protegidos en IndexedDB':'Migrar y proteger mis datos';}
+        updateStorageBar();
+      }
+    }
+    async function importBackupFile(file){
+      if(!file)return;
+      try{
+        const parsed=JSON.parse(await file.text());
+        const incoming=validState(parsed?.data)?parsed.data:(validState(parsed)?parsed:null);
+        if(!incoming)throw new Error('El archivo no tiene un respaldo SY CROP válido.');
+        const merged=mergeStates(state,incoming);
+        const addedProviders=merged.providers.length-state.providers.length;
+        const addedCuts=merged.cuts.length-state.cuts.length;
+        if(!addedProviders&&!addedCuts){showToast('No hay registros nuevos. Los datos actuales no se modificaron.');return;}
+        const previous=state;state=merged;
+        if(!(await save())){state=previous;throw new Error('No se pudo guardar la importación. Los datos actuales se conservaron.');}
+        renderAll();await updateStorageBar();
+        showToast(`Importación segura: ${addedProviders} proveedor(es) y ${addedCuts} corte(s) añadidos. No se reemplazaron registros.`);
+      }catch(error){console.error('Importación SY CROP fallida',error);showToast(error.message||'No se pudo importar el archivo.');}
+      finally{$('importDataFile').value='';}
+    }
+
 
     function compressDataUrl(dataUrl, maxSide = 1400, quality = 0.78) {
         return new Promise(resolve => {
@@ -473,6 +586,12 @@
     await initializeStorage();
     await updateStorageBar();
     $('optimizePhotosBtn').addEventListener('click', optimizeExistingPhotos);
+    $('migrateDataBtn').addEventListener('click', migrateToIndexedDB);
+    $('exportDataBtn').addEventListener('click', exportBackup);
+    $('importDataBtn').addEventListener('click', ()=>$('importDataFile').click());
+    $('importDataFile').addEventListener('change',e=>importBackupFile(e.target.files?.[0]));
+    $('migrateDataBtn').disabled=storageMode==='indexeddb';
+    $('migrateDataBtn').textContent=storageMode==='indexeddb'?'Datos protegidos en IndexedDB':'Migrar y proteger mis datos';
 
     document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
     $('monthFilter').value = monthISO();
