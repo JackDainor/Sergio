@@ -19,95 +19,28 @@
             year: 'numeric'
         });
     };
-    let state = loadState(),
-        photoData = '',
-        pendingConfirm = null,
-        toastTimer;
-
-    function loadState() {
-        try {
-            const x = JSON.parse(localStorage.getItem(STORE_KEY));
-            if (x && Array.isArray(x.providers) && Array.isArray(x.cuts)) return x;
-        } catch (e) {}
-        return {
-            providers: [],
-            cuts: [],
-            theme: 'light'
-        };
+    const DB_NAME='syCropDatabase', DB_VERSION=1, DB_STORE='appData';
+    let state={providers:[],cuts:[],theme:'light'}, photoData='', pendingConfirm=null, toastTimer, db=null, storageMode='indexeddb', saveQueue=Promise.resolve();
+    function openDatabase(){return new Promise((resolve,reject)=>{if(!('indexedDB' in window)){reject(new Error('IndexedDB no disponible'));return;}const r=indexedDB.open(DB_NAME,DB_VERSION);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(DB_STORE))r.result.createObjectStore(DB_STORE);};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error||new Error('No se pudo abrir IndexedDB'));r.onblocked=()=>reject(new Error('Base de datos bloqueada'));});}
+    function dbGet(key){return new Promise((resolve,reject)=>{const tx=db.transaction(DB_STORE,'readonly'),r=tx.objectStore(DB_STORE).get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);tx.onabort=()=>reject(tx.error);});}
+    function dbPut(value,key='main'){return new Promise((resolve,reject)=>{const tx=db.transaction(DB_STORE,'readwrite');tx.objectStore(DB_STORE).put(value,key);tx.oncomplete=()=>resolve(true);tx.onerror=()=>reject(tx.error||new Error('Error IndexedDB'));tx.onabort=()=>reject(tx.error||new Error('Guardado cancelado'));});}
+    function validState(x){return x&&Array.isArray(x.providers)&&Array.isArray(x.cuts);}
+    async function initializeStorage(){
+      try{db=await openDatabase();const saved=await dbGet('main');if(validState(saved)){state=saved;return;}
+        let legacy=null;try{legacy=JSON.parse(localStorage.getItem(STORE_KEY));}catch(e){console.warn('No se pudo leer la copia local',e);}
+        if(validState(legacy)){await dbPut(legacy,'main');state=legacy;console.info('Migración completada. localStorage original conservado.');return;}
+        state={providers:[],cuts:[],theme:'light'};await dbPut(state,'main');
+      }catch(error){console.error('IndexedDB no disponible; se mantiene el almacenamiento antiguo',error);storageMode='localstorage';try{const legacy=JSON.parse(localStorage.getItem(STORE_KEY));if(validState(legacy))state=legacy;}catch(_){}showToast('No se pudo activar IndexedDB. Tus datos originales siguen intactos.');}
+    }
+    function save(){const snapshot=JSON.parse(JSON.stringify(state));saveQueue=saveQueue.then(async()=>{if(storageMode==='indexeddb'&&db)await dbPut(snapshot,'main');else localStorage.setItem(STORE_KEY,JSON.stringify(snapshot));await updateStorageBar();}).catch(error=>{console.error('Error guardando SY CROP',error);showToast('No se pudo guardar. Revisa el espacio disponible y no cierres la aplicación.');});return true;}
+    function formatMB(bytes){return(bytes/(1024*1024)).toFixed(2).replace('.',',')+' MB';}
+    async function updateStorageBar(){const fill=$('storageFill'),label=$('storageLabel');if(!fill||!label)return;const photos=(state.cuts||[]).filter(c=>c.photo).length;let used=0,quota=0;if(navigator.storage&&navigator.storage.estimate){try{const e=await navigator.storage.estimate();used=e.usage||0;quota=e.quota||0;}catch(_){}}
+      if(!quota){try{used=(localStorage.getItem(STORE_KEY)||'').length*2;}catch(_){}quota=5*1024*1024;}
+      const pct=quota?Math.min(100,Math.round(used/quota*100)):0;fill.style.width=pct+'%';fill.classList.toggle('warn',pct>=70&&pct<90);fill.classList.toggle('danger',pct>=90);
+      label.textContent=`${formatMB(used)} usados de ${formatMB(quota)} · ${pct}% del espacio del sitio · ${photos} foto(s) · ${storageMode==='indexeddb'?'IndexedDB':'almacenamiento antiguo'}`;
     }
 
-    function save() {
-        try {
-            localStorage.setItem(STORE_KEY, JSON.stringify(state));
-            return true;
-        } catch (e) {
-            // QuotaExceeded: intentar sin la foto del último corte tocado
-            return false;
-        }
-    }
-
-    function approxStorageKB() {
-        try {
-            return Math.round((localStorage.getItem(STORE_KEY) || '').length * 2 / 1024);
-        } catch (_) {
-            return 0;
-        }
-    }
-
-    /** Recomprime todas las fotos ya guardadas a un tamaño más chico (libera espacio). */
-    function recompressAllPhotos(maxSide = 420, quality = 0.55) {
-        return Promise.all((state.cuts || []).map(c => {
-            if (!c.photo || !c.photo.startsWith('data:')) return Promise.resolve();
-            return new Promise(resolve => {
-                const img = new Image();
-                img.onload = () => {
-                    const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-                    const canvas = document.createElement('canvas');
-                    canvas.width = Math.max(1, Math.round(img.width * scale));
-                    canvas.height = Math.max(1, Math.round(img.height * scale));
-                    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-                    c.photo = canvas.toDataURL('image/jpeg', quality);
-                    resolve();
-                };
-                img.onerror = () => resolve();
-                img.src = c.photo;
-            });
-        }));
-    }
-
-    const STORAGE_LIMIT_BYTES = 5 * 1024 * 1024; // ~5 MB típico
-
-    function getStorageInfo() {
-        let used = 0;
-        try {
-            for (let i = 0; i < localStorage.length; i++) {
-                const k = localStorage.key(i);
-                const v = localStorage.getItem(k) || '';
-                used += (k.length + v.length) * 2; // UTF-16
-            }
-        } catch (_) {}
-        const limit = STORAGE_LIMIT_BYTES;
-        const pct = Math.min(100, Math.round((used / limit) * 100));
-        const photos = (state.cuts || []).filter(c => c.photo).length;
-        return { used, limit, pct, photos };
-    }
-
-    function formatMB(bytes) {
-        return (bytes / (1024 * 1024)).toFixed(2).replace('.', ',') + ' MB';
-    }
-
-    function updateStorageBar() {
-        const fill = $('storageFill');
-        const label = $('storageLabel');
-        if (!fill || !label) return;
-        const info = getStorageInfo();
-        fill.style.width = info.pct + '%';
-        fill.classList.toggle('warn', info.pct >= 70 && info.pct < 90);
-        fill.classList.toggle('danger', info.pct >= 90);
-        label.textContent = `${formatMB(info.used)} de ~${formatMB(info.limit)} · ${info.pct}% · ${info.photos} foto(s) guardada(s)`;
-    }
-
-    function compressDataUrl(dataUrl, maxSide = 420, quality = 0.55) {
+    function compressDataUrl(dataUrl, maxSide = 1400, quality = 0.78) {
         return new Promise(resolve => {
             if (!dataUrl || !String(dataUrl).startsWith('data:')) {
                 resolve(dataUrl || '');
@@ -149,7 +82,7 @@
         for (const c of state.cuts) {
             if (!c.photo) continue;
             const before = c.photo.length;
-            c.photo = await compressDataUrl(c.photo, 420, 0.52);
+            c.photo = await compressDataUrl(c.photo, 1400, 0.78);
             if (c.photo.length < before) changed++;
         }
         if (!save()) {
@@ -199,7 +132,7 @@
     }
 
     function setTab(tab) {
-        document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+        await initializeStorage();\n    await updateStorageBar();\n    $('optimizePhotosBtn').addEventListener('click', optimizeExistingPhotos);\n\n    document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
         ['cuts', 'providers', 'reports'].forEach(t => $(t + 'Panel').classList.toggle('hidden', t !== tab));
         if (tab === 'providers') renderProviders();
         if (tab === 'reports') renderReports();
@@ -313,27 +246,21 @@
                 const img = new Image();
                 img.onerror = reject;
                 img.onload = () => {
-                    // Más agresivo: max 480px y calidad adaptativa para caber en localStorage
-                    const max = 480;
+                    // Compresión equilibrada: mantiene buena nitidez y solo reduce si hace falta.
+                    const max = 1400;
                     const scale = Math.min(1, max / Math.max(img.width, img.height, 1));
                     const canvas = document.createElement('canvas');
                     canvas.width = Math.max(1, Math.round(img.width * scale));
                     canvas.height = Math.max(1, Math.round(img.height * scale));
                     canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-                    let q = 0.62;
-                    let data = canvas.toDataURL('image/jpeg', q);
-                    // ~100 KB límite por foto
-                    while (data.length > 100000 && q > 0.35) {
-                        q -= 0.08;
-                        data = canvas.toDataURL('image/jpeg', q);
-                    }
-                    if (data.length > 120000) {
-                        // última pasada más chica
-                        const s2 = Math.min(1, 360 / Math.max(img.width, img.height, 1));
-                        canvas.width = Math.max(1, Math.round(img.width * s2));
-                        canvas.height = Math.max(1, Math.round(img.height * s2));
+                    let data = canvas.toDataURL('image/jpeg', 0.84);
+                    if (data.length > 650000) data = canvas.toDataURL('image/jpeg', 0.78);
+                    if (data.length > 950000) {
+                        const smaller = Math.min(1, 1200 / Math.max(img.width, img.height, 1));
+                        canvas.width = Math.max(1, Math.round(img.width * smaller));
+                        canvas.height = Math.max(1, Math.round(img.height * smaller));
                         canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-                        data = canvas.toDataURL('image/jpeg', 0.45);
+                        data = canvas.toDataURL('image/jpeg', 0.78);
                     }
                     resolve(data);
                 };
