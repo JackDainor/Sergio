@@ -137,7 +137,7 @@
         const backup=makeBackup(legacy);
         await dbPutMany([{key:backupKey,value:backup},{key:'main',value:source}]);
         const [verified,verifiedBackup]=await Promise.all([dbGet('main'),dbGet(backupKey)]);
-        if(!validState(verified)||JSON.stringify(verified)!==JSON.stringify(source)||!verifiedBackup||!validState(verifiedBackup.data)||JSON.stringify(verifiedBackup.data)!==JSON.stringify(legacy)){
+        if(!validState(verified)||JSON.stringify(verified)!==JSON.stringify(source)||!verifiedBackup||!validState(verifiedBackup.state)||JSON.stringify(verifiedBackup.state)!==JSON.stringify(legacy)){
           throw new Error('La verificación no coincidió. El almacenamiento original se mantiene intacto.');
         }
         state=verified;storageMode='indexeddb';
