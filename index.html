@@ -64,21 +64,22 @@
   <section class="storage-box" id="storageBox">
     <div class="storage-head">
       <div>
-        <strong>Espacio y copias de seguridad</strong>
+        <strong>Espacio y protección de datos</strong>
         <p class="muted" id="storageLabel">Calculando…</p>
       </div>
       <button type="button" class="secondary" id="optimizePhotosBtn">Comprimir fotos ya guardadas</button>
     </div>
     <div class="storage-bar" aria-hidden="true"><span id="storageFill"></span></div>
     <div class="storage-actions">
-      <button type="button" class="primary" id="exportDataBtn">Exportar copia completa (JSON + PDF)</button>
+      <button type="button" class="primary" id="migrateDataBtn">Migrar y proteger mis datos</button>
+      <button type="button" class="secondary" id="exportDataBtn">Exportar copia de seguridad</button>
       <button type="button" class="secondary" id="importDataBtn">Importar copia de seguridad</button>
       <input type="file" id="importDataFile" accept=".json,application/json" hidden>
     </div>
-    <p class="storage-help">La copia incluye proveedores, cortes, fotografías y los informes PDF generados por proveedor y mes. Importar agrega los datos que falten sin borrar los actuales.</p>
+    <p class="storage-help">Cada celular conserva sus propios datos. La importación agrega registros sin borrar ni reemplazar los actuales. La copia incluye fotografías e informes PDF por proveedor y mes.</p>
   </section>
 
-  <footer><span>SY CROP · Moda femenina</span><span>Datos guardados en este dispositivo</span></footer>
+  <footer><span>SY CROP · Moda femenina</span><span>Datos guardados de forma local en este dispositivo</span></footer>
 </main>
 <div id="cutModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="cutModalTitle">
   <div class="modal-card">
@@ -92,7 +93,7 @@
         <label>Cantidad de prendas<input id="cutPieces" type="number" min="1" step="1" required placeholder="120"></label>
         <label>Precio por prenda (R$)<input id="cutPrice" type="number" min="0" step="0.01" required placeholder="2,50"></label>
         <div class="total-preview full"><span>Total de este corte</span><strong id="cutTotal">R$ 0,00</strong></div>
-        <label class="full">Foto del modelo <span class="optional">(opcional)</span><input id="cutPhoto" type="file" accept="image/*"><small>La imagen se guarda en este dispositivo. Para que el PDF entre en una hoja, la foto se ajusta automáticamente.</small></label>
+        <label class="full">Foto del modelo <span class="optional">(opcional)</span><input id="cutPhoto" type="file" accept="image/*"><small>La imagen se guarda localmente en este dispositivo y se comprime automáticamente conservando buena calidad.</small></label>
         <div id="photoPreviewWrap" class="photo-preview-wrap full hidden"><img id="photoPreview" alt="Vista previa del modelo"><button id="removePhoto" class="text-btn" type="button">Quitar foto</button></div>
       </div>
       <div class="modal-actions"><button type="button" class="secondary" id="cancelCut">Cancelar</button><button type="submit" class="primary">Guardar corte</button></div>
