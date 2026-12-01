@@ -55,8 +55,8 @@
                 canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
                 let q = quality;
                 let out = canvas.toDataURL('image/jpeg', q);
-                while (out.length > 90000 && q > 0.32) {
-                    q -= 0.07;
+                while (out.length > 650000 && q > 0.72) {
+                    q = Math.max(0.72, q - 0.03);
                     out = canvas.toDataURL('image/jpeg', q);
                 }
                 resolve(out);
