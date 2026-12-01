@@ -132,7 +132,7 @@
     }
 
     function setTab(tab) {
-        await initializeStorage();\n    await updateStorageBar();\n    $('optimizePhotosBtn').addEventListener('click', optimizeExistingPhotos);\n\n    document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+    document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
         ['cuts', 'providers', 'reports'].forEach(t => $(t + 'Panel').classList.toggle('hidden', t !== tab));
         if (tab === 'providers') renderProviders();
         if (tab === 'reports') renderReports();
@@ -470,6 +470,10 @@
             img.src = src;
         });
     }
+    await initializeStorage();
+    await updateStorageBar();
+    $('optimizePhotosBtn').addEventListener('click', optimizeExistingPhotos);
+
     document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
     $('monthFilter').value = monthISO();
     $('monthFilter').addEventListener('change', renderAll);
