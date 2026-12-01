@@ -58,8 +58,8 @@
       label.textContent=`${formatMB(used)} usados de ${formatMB(quota)} · ${pct}% del espacio del sitio · ${photos} foto(s) · ${storageMode==='indexeddb'?'IndexedDB':'localStorage (pendiente de migrar)'}`;
     }
     function cloneState(value){return JSON.parse(JSON.stringify(value));}
-    function makeBackup(data=state){
-      return {app:'SY CROP',format:'sy-crop-backup',version:1,exportedAt:new Date().toISOString(),data:cloneState(data)};
+    function makeBackup(data=state,pdfReports=[]){
+      return {app:'SY CROP',format:'sy-crop-backup',version:1,backupVersion:1,exportedAt:new Date().toISOString(),state:cloneState(data),pdfReports};
     }
     function downloadJson(payload,filename){
       const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
@@ -68,10 +68,25 @@
       document.body.appendChild(a);a.click();a.remove();
       setTimeout(()=>URL.revokeObjectURL(url),1500);
     }
-    function exportBackup(){
-      const stamp=new Date().toISOString().replace(/[:.]/g,'-');
-      downloadJson(makeBackup(),`sy-crop-respaldo-${stamp}.json`);
-      showToast('Copia de seguridad preparada. Guárdala en un lugar seguro.');
+    async function exportBackup(){
+      const btn=$('exportDataBtn');
+      if(btn){btn.disabled=true;btn.textContent='Preparando copia…';}
+      try{
+        if(!window.jspdf?.jsPDF)throw new Error('No se pudo cargar el generador PDF. Conéctate a Internet y vuelve a intentarlo.');
+        const months=[...new Set(state.cuts.map(c=>c.date?.slice(0,7)).filter(Boolean))].sort();
+        const pdfReports=[];
+        for(const provider of state.providers){
+          for(const month of months){
+            if(!state.cuts.some(c=>c.providerId===provider.id&&c.date?.startsWith(month)))continue;
+            const pdf=await exportPDF(provider.id,'sergio','backup',month);
+            if(pdf)pdfReports.push(pdf);
+          }
+        }
+        const stamp=new Date().toISOString().slice(0,10);
+        downloadJson(makeBackup(state,pdfReports),`sy-crop-copia-completa-${stamp}.json`);
+        showToast(`Copia lista: ${state.providers.length} proveedor(es), ${state.cuts.length} corte(s) y ${pdfReports.length} PDF.`);
+      }catch(error){console.error(error);showToast(error.message||'No se pudo crear la copia.');}
+      finally{if(btn){btn.disabled=false;btn.textContent='Exportar copia de seguridad';}}
     }
     function newId(){return crypto.randomUUID?crypto.randomUUID():('id-'+Date.now()+'-'+Math.random().toString(16).slice(2));}
     function mergeStates(base,incoming){
@@ -137,11 +152,19 @@
         updateStorageBar();
       }
     }
+    let restoredPdfArchives=[];
+    function renderRestoredPdfArchives(){
+      const box=$('backupPdfList');if(!box)return;
+      if(!restoredPdfArchives.length){box.classList.add('hidden');box.innerHTML='';return;}
+      box.classList.remove('hidden');
+      box.innerHTML='<strong>PDF incluidos en la copia importada</strong><p class="muted">Descarga y guarda estos informes en tu dispositivo.</p>'+
+        restoredPdfArchives.map((pdf,i)=>`<div class="backup-pdf-row"><span>${escapeHTML(pdf.filename||'informe.pdf')}</span><button type="button" class="secondary" data-backup-pdf="${i}">Descargar PDF</button></div>`).join('');
+    }
     async function importBackupFile(file){
       if(!file)return;
       try{
         const parsed=JSON.parse(await file.text());
-        const incoming=validState(parsed?.data)?parsed.data:(validState(parsed)?parsed:null);
+        const incoming=validState(parsed?.state)?parsed.state:(validState(parsed?.data)?parsed.data:(validState(parsed)?parsed:null));
         if(!incoming)throw new Error('El archivo no tiene un respaldo SY CROP válido.');
         const merged=mergeStates(state,incoming);
         const addedProviders=merged.providers.length-state.providers.length;
@@ -149,7 +172,8 @@
         if(!addedProviders&&!addedCuts){showToast('No hay registros nuevos. Los datos actuales no se modificaron.');return;}
         const previous=state;state=merged;
         if(!(await save())){state=previous;throw new Error('No se pudo guardar la importación. Los datos actuales se conservaron.');}
-        renderAll();await updateStorageBar();
+        restoredPdfArchives=Array.isArray(parsed.pdfReports)?parsed.pdfReports.filter(p=>p&&typeof p.filename==='string'&&typeof p.dataUrl==='string'&&p.dataUrl.startsWith('data:application/pdf')):[];
+        renderAll();renderRestoredPdfArchives();await updateStorageBar();
         showToast(`Importación segura: ${addedProviders} proveedor(es) y ${addedCuts} corte(s) añadidos. No se reemplazaron registros.`);
       }catch(error){console.error('Importación SY CROP fallida',error);showToast(error.message||'No se pudo importar el archivo.');}
       finally{$('importDataFile').value='';}
@@ -398,9 +422,9 @@
         pendingConfirm = null;
     }
 
-    async function exportPDF(providerId, qrKey = 'sergio', mode = 'share') {
+    async function exportPDF(providerId, qrKey = 'sergio', mode = 'share', monthOverride = null) {
         const provider = getProvider(providerId),
-            m = $('monthFilter').value;
+            m = monthOverride || $('monthFilter').value;
         const cuts = state.cuts.filter(c => c.providerId === providerId && c.date?.startsWith(m)).sort((a, b) => a.date.localeCompare(b.date));
         if (!provider || !cuts.length) {
             showToast('Este proveedor no tiene cortes en el mes seleccionado.');
@@ -543,6 +567,7 @@
         const safe = provider.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '');
         const filename = `informe-${safe}-${m}.pdf`;
         const blob = doc.output('blob');
+        if(mode==='backup')return {filename,dataUrl:doc.output('datauristring'),providerId,month:m};
         if (mode === 'view') {
             const url = URL.createObjectURL(blob);
             const win = window.open(url, '_blank');
@@ -593,6 +618,16 @@
     $('exportDataBtn').addEventListener('click', exportBackup);
     $('importDataBtn').addEventListener('click', ()=>$('importDataFile').click());
     $('importDataFile').addEventListener('change',e=>importBackupFile(e.target.files?.[0]));
+    $('backupPdfList').addEventListener('click',e=>{
+      const button=e.target.closest('[data-backup-pdf]');if(!button)return;
+      const pdf=restoredPdfArchives[Number(button.dataset.backupPdf)];if(!pdf)return;
+      const raw=pdf.dataUrl.split(',')[1]||'';
+      const bytes=Uint8Array.from(atob(raw),ch=>ch.charCodeAt(0));
+      const blob=new Blob([bytes],{type:'application/pdf'});
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement('a');link.href=url;link.download=pdf.filename;
+      document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    });
     $('migrateDataBtn').disabled=storageMode==='indexeddb';
     $('migrateDataBtn').textContent=storageMode==='indexeddb'?'Datos protegidos en IndexedDB':'Migrar y proteger mis datos';
 
