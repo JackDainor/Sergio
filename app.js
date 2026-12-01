@@ -24,7 +24,12 @@
     function openDatabase(){return new Promise((resolve,reject)=>{if(!('indexedDB' in window)){reject(new Error('IndexedDB no disponible'));return;}const r=indexedDB.open(DB_NAME,DB_VERSION);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(DB_STORE))r.result.createObjectStore(DB_STORE);};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error||new Error('No se pudo abrir IndexedDB'));r.onblocked=()=>reject(new Error('Base de datos bloqueada'));});}
     function dbGet(key){return new Promise((resolve,reject)=>{const tx=db.transaction(DB_STORE,'readonly'),r=tx.objectStore(DB_STORE).get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);tx.onabort=()=>reject(tx.error);});}
     function dbPut(value,key='main'){return new Promise((resolve,reject)=>{const tx=db.transaction(DB_STORE,'readwrite');tx.objectStore(DB_STORE).put(value,key);tx.oncomplete=()=>resolve(true);tx.onerror=()=>reject(tx.error||new Error('Error IndexedDB'));tx.onabort=()=>reject(tx.error||new Error('Guardado cancelado'));});}
-    function validState(x){return x&&Array.isArray(x.providers)&&Array.isArray(x.cuts);}
+    function validState(x){
+      if(!x||!Array.isArray(x.providers)||!Array.isArray(x.cuts))return false;
+      if(!x.providers.every(p=>p&&typeof p.id==='string'&&typeof p.name==='string'))return false;
+      const ids=new Set(x.providers.map(p=>p.id));
+      return x.cuts.every(c=>c&&typeof c.id==='string'&&typeof c.providerId==='string'&&ids.has(c.providerId)&&typeof c.date==='string'&&typeof c.model==='string'&&(c.photo===undefined||typeof c.photo==='string'));
+    }
     async function initializeStorage(){
       let legacy=null;
       try{legacy=JSON.parse(localStorage.getItem(STORE_KEY));}catch(e){console.warn('No se pudo leer la copia local',e);}
@@ -50,7 +55,7 @@
     async function updateStorageBar(){const fill=$('storageFill'),label=$('storageLabel');if(!fill||!label)return;const photos=(state.cuts||[]).filter(c=>c.photo).length;let used=0,quota=0;if(navigator.storage&&navigator.storage.estimate){try{const e=await navigator.storage.estimate();used=e.usage||0;quota=e.quota||0;}catch(_){}}
       if(!quota){try{used=(localStorage.getItem(STORE_KEY)||'').length*2;}catch(_){}quota=5*1024*1024;}
       const pct=quota?Math.min(100,Math.round(used/quota*100)):0;fill.style.width=pct+'%';fill.classList.toggle('warn',pct>=70&&pct<90);fill.classList.toggle('danger',pct>=90);
-      label.textContent=`${formatMB(used)} usados de ${formatMB(quota)} · ${pct}% del espacio del sitio · ${photos} foto(s) · ${storageMode==='indexeddb'?'IndexedDB':'almacenamiento antiguo'}`;
+      label.textContent=`${formatMB(used)} usados de ${formatMB(quota)} · ${pct}% del espacio del sitio · ${photos} foto(s) · ${storageMode==='indexeddb'?'IndexedDB':'localStorage (pendiente de migrar)'}`;
     }
     function cloneState(value){return JSON.parse(JSON.stringify(value));}
     function makeBackup(data=state){
@@ -73,22 +78,20 @@
       const result=cloneState(validState(base)?base:{providers:[],cuts:[],theme:'light'});
       const providerIds=new Map();
       for(const p of incoming.providers){
-        if(!p||typeof p.id!=='string'||typeof p.name!=='string')continue;
         const sameId=result.providers.find(x=>x.id===p.id);
-        if(sameId){
-          if(sameId.name===p.name){providerIds.set(p.id,sameId.id);continue;}
-          const replacement={...p,id:newId()};
-          result.providers.push(replacement);providerIds.set(p.id,replacement.id);continue;
-        }
-        result.providers.push({...p});providerIds.set(p.id,p.id);
+        if(sameId&&sameId.name===p.name){providerIds.set(p.id,sameId.id);continue;}
+        const sameName=result.providers.find(x=>x.name.trim().toLocaleLowerCase()===p.name.trim().toLocaleLowerCase());
+        if(sameName){providerIds.set(p.id,sameName.id);continue;}
+        const replacement=sameId?{...p,id:newId()}:{...p};
+        result.providers.push(replacement);providerIds.set(p.id,replacement.id);
       }
-      const existingCutIds=new Set(result.cuts.map(c=>c.id));
       for(const c of incoming.cuts){
-        if(!c||typeof c.id!=='string'||existingCutIds.has(c.id))continue;
         const mappedProvider=providerIds.get(c.providerId)||result.providers.find(p=>p.id===c.providerId)?.id;
         if(!mappedProvider)continue;
-        result.cuts.push({...c,providerId:mappedProvider});
-        existingCutIds.add(c.id);
+        const candidate={...c,providerId:mappedProvider};
+        const sameId=result.cuts.find(x=>x.id===candidate.id);
+        if(!sameId){result.cuts.push(candidate);continue;}
+        if(JSON.stringify(sameId)!==JSON.stringify(candidate))result.cuts.push({...candidate,id:newId()});
       }
       if(!result.theme&&incoming.theme)result.theme=incoming.theme;
       return result;
