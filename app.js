@@ -465,7 +465,9 @@
             doc.text('TOTAL', pageW - margin - 2, y + 4, { align: 'right' });
             return y + 7;
         }
-        async function drawFooter() {
+        async function drawFooter(pageCuts, currentPage) {
+            const pagePieces = pageCuts.reduce((sum, c) => sum + (Number(c.pieces) || 0), 0);
+            const pageMoney = pageCuts.reduce((sum, c) => sum + cutTotal(c), 0);
             const sy = pageH - 48;
             const barW = pageW - margin * 2 - 42;
             doc.setFillColor(232, 242, 236);
@@ -473,11 +475,20 @@
             doc.setTextColor(45, 105, 85);
             doc.setFont('helvetica', 'normal');
             doc.setFontSize(8);
-            doc.text('Total de cortes: ' + cuts.length, margin + 4, sy + 6);
-            doc.text('Total de prendas: ' + totalPieces.toLocaleString('es-ES'), margin + 4, sy + 12);
+            doc.text('Cortes en esta hoja: ' + pageCuts.length, margin + 4, sy + 5);
+            doc.text('Prendas en esta hoja: ' + pagePieces.toLocaleString('es-ES'), margin + 4, sy + 10);
             doc.setFont('helvetica', 'bold');
-            doc.setFontSize(11);
-            doc.text('TOTAL DEL MES: ' + money(totalMoney), margin + barW - 4, sy + 9.5, { align: 'right' });
+            doc.setFontSize(9);
+            doc.text('A COBRAR EN ESTA HOJA: ' + money(pageMoney), margin + 4, sy + 15);
+            if (currentPage === pageCount) {
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(9);
+                doc.text('TOTAL GENERAL (' + cuts.length + ' cortes): ' + money(totalMoney), margin + barW - 4, sy + 9.5, { align: 'right' });
+            } else {
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(9);
+                doc.text('SUBTOTAL DE ESTA HOJA: ' + money(pageMoney), margin + barW - 4, sy + 9.5, { align: 'right' });
+            }
             try {
                 const qrFile = qrKey === 'irma' ? './qr-irma.png' : './qr-sergio.png';
                 const qrImg = await loadImage(qrFile);
@@ -532,7 +543,7 @@
                 doc.text(money(cutTotal(c)), pageW - margin - 2, y + 15, { align: 'right' });
                 y += rowH + 1;
             });
-            await drawFooter();
+            await drawFooter(pageCuts, currentPage);
         }
         const safe = provider.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '');
         const filename = 'informe-' + safe + '-' + m + '.pdf';
