@@ -32,7 +32,7 @@
         state={providers:[],cuts:[],theme:'light'};await dbPut(state,'main');
       }catch(error){console.error('IndexedDB no disponible; se mantiene el almacenamiento antiguo',error);storageMode='localstorage';try{const legacy=JSON.parse(localStorage.getItem(STORE_KEY));if(validState(legacy))state=legacy;}catch(_){}showToast('No se pudo activar IndexedDB. Tus datos originales siguen intactos.');}
     }
-    function save(){const snapshot=JSON.parse(JSON.stringify(state));saveQueue=saveQueue.then(async()=>{if(storageMode==='indexeddb'&&db)await dbPut(snapshot,'main');else localStorage.setItem(STORE_KEY,JSON.stringify(snapshot));await updateStorageBar();}).catch(error=>{console.error('Error guardando SY CROP',error);showToast('No se pudo guardar. Revisa el espacio disponible y no cierres la aplicación.');});return true;}
+    function save(){const snapshot=JSON.parse(JSON.stringify(state));const task=saveQueue.then(async()=>{if(storageMode==='indexeddb'&&db)await dbPut(snapshot,'main');else localStorage.setItem(STORE_KEY,JSON.stringify(snapshot));await updateStorageBar();return true;}).catch(error=>{console.error('Error guardando SY CROP',error);showToast('No se pudo guardar. Revisa el espacio disponible y no cierres la aplicación.');return false;});saveQueue=task;return task;}
     function formatMB(bytes){return(bytes/(1024*1024)).toFixed(2).replace('.',',')+' MB';}
     async function updateStorageBar(){const fill=$('storageFill'),label=$('storageLabel');if(!fill||!label)return;const photos=(state.cuts||[]).filter(c=>c.photo).length;let used=0,quota=0;if(navigator.storage&&navigator.storage.estimate){try{const e=await navigator.storage.estimate();used=e.usage||0;quota=e.quota||0;}catch(_){}}
       if(!quota){try{used=(localStorage.getItem(STORE_KEY)||'').length*2;}catch(_){}quota=5*1024*1024;}
@@ -509,7 +509,7 @@
         $('cutPhoto').value = '';
         renderPhotoPreview();
     });
-    $('cutForm').addEventListener('submit', e => {
+    $('cutForm').addEventListener('submit', async e => {
         e.preventDefault();
         const id = $('cutId').value || crypto.randomUUID();
         const old = state.cuts.find(c => c.id === id);
@@ -566,7 +566,7 @@
         $('providerForm').classList.add('hidden');
         $('providerForm').reset();
     });
-    $('providerForm').addEventListener('submit', e => {
+    $('providerForm').addEventListener('submit', async e => {
         e.preventDefault();
         const name = $('providerName').value.trim();
         if (!name) return;
@@ -594,7 +594,7 @@
         }
         if (del) {
             const c = state.cuts.find(c => c.id === del.dataset.delete);
-            if (c) askConfirm('Eliminar corte', '¿Eliminar el corte “' + c.model + '”? Esta acción no se puede deshacer.', () => {
+            if (c) askConfirm('Eliminar corte', '¿Eliminar el corte “' + c.model + '”? Esta acción no se puede deshacer.', async () => {
                 state.cuts = state.cuts.filter(x => x.id !== c.id);
                 save();
                 renderAll();
@@ -602,7 +602,7 @@
             });
         }
     });
-    $('providersList').addEventListener('click', e => {
+    $('providersList').addEventListener('click', async e => {
         const edit = e.target.closest('[data-provider-edit]'),
             del = e.target.closest('[data-provider-delete]');
         if (edit) {
@@ -628,7 +628,7 @@
             const p = getProvider(del.dataset.providerDelete);
             if (!p) return;
             const count = state.cuts.filter(c => c.providerId === p.id).length;
-            askConfirm('Eliminar proveedor', `¿Eliminar “${p.name}”? También se eliminarán ${count} corte(s) asociado(s). Esta acción no se puede deshacer.`, () => {
+            askConfirm('Eliminar proveedor', `¿Eliminar “${p.name}”? También se eliminarán ${count} corte(s) asociado(s). Esta acción no se puede deshacer.`, async () => {
                 state.providers = state.providers.filter(x => x.id !== p.id);
                 state.cuts = state.cuts.filter(c => c.providerId !== p.id);
                 save();
@@ -652,7 +652,7 @@
         closeConfirm();
         if (fn) fn();
     });
-    $('themeBtn').addEventListener('click', () => {
+    $('themeBtn').addEventListener('click', async () => {
         state.theme = state.theme === 'dark' ? 'light' : 'dark';
         document.body.classList.toggle('dark', state.theme === 'dark');
         $('themeBtn').textContent = state.theme === 'dark' ? '☾' : '☼';
