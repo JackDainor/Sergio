@@ -1,4 +1,4 @@
-(() => {
+(async () => {
     'use strict';
     const $ = id => document.getElementById(id);
     const STORE_KEY = 'tallerCostura.v1';
