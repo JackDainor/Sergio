@@ -1,4 +1,4 @@
-const CACHE = 'sy-crop-prov-v7';
+const CACHE = 'sy-crop-prov-v9';
 const ASSETS = [
   './',
   './index.html',

@@ -1,4 +1,4 @@
-(() => {
+(async () => {
     'use strict';
     const $ = id => document.getElementById(id);
     const STORE_KEY = 'tallerCostura.v1';
@@ -19,95 +19,168 @@
             year: 'numeric'
         });
     };
-    let state = loadState(),
-        photoData = '',
-        pendingConfirm = null,
-        toastTimer;
-
-    function loadState() {
-        try {
-            const x = JSON.parse(localStorage.getItem(STORE_KEY));
-            if (x && Array.isArray(x.providers) && Array.isArray(x.cuts)) return x;
-        } catch (e) {}
-        return {
-            providers: [],
-            cuts: [],
-            theme: 'light'
-        };
+    const DB_NAME='syCropDatabase', DB_VERSION=1, DB_STORE='appData';
+    let state={providers:[],cuts:[],theme:'light'}, photoData='', pendingConfirm=null, toastTimer, db=null, storageMode='indexeddb', saveQueue=Promise.resolve();
+    function openDatabase(){return new Promise((resolve,reject)=>{if(!('indexedDB' in window)){reject(new Error('IndexedDB no disponible'));return;}const r=indexedDB.open(DB_NAME,DB_VERSION);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(DB_STORE))r.result.createObjectStore(DB_STORE);};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error||new Error('No se pudo abrir IndexedDB'));r.onblocked=()=>reject(new Error('Base de datos bloqueada'));});}
+    function dbGet(key){return new Promise((resolve,reject)=>{const tx=db.transaction(DB_STORE,'readonly'),r=tx.objectStore(DB_STORE).get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);tx.onabort=()=>reject(tx.error);});}
+    function dbPut(value,key='main'){return new Promise((resolve,reject)=>{const tx=db.transaction(DB_STORE,'readwrite');tx.objectStore(DB_STORE).put(value,key);tx.oncomplete=()=>resolve(true);tx.onerror=()=>reject(tx.error||new Error('Error IndexedDB'));tx.onabort=()=>reject(tx.error||new Error('Guardado cancelado'));});}
+    function validState(x){
+      if(!x||!Array.isArray(x.providers)||!Array.isArray(x.cuts))return false;
+      if(!x.providers.every(p=>p&&typeof p.id==='string'&&typeof p.name==='string'))return false;
+      const ids=new Set(x.providers.map(p=>p.id));
+      return x.cuts.every(c=>c&&typeof c.id==='string'&&typeof c.providerId==='string'&&ids.has(c.providerId)&&typeof c.date==='string'&&typeof c.model==='string'&&(c.photo===undefined||typeof c.photo==='string'));
     }
-
-    function save() {
-        try {
-            localStorage.setItem(STORE_KEY, JSON.stringify(state));
-            return true;
-        } catch (e) {
-            // QuotaExceeded: intentar sin la foto del último corte tocado
-            return false;
+    async function initializeStorage(){
+      let legacy=null;
+      try{legacy=JSON.parse(localStorage.getItem(STORE_KEY));}catch(e){console.warn('No se pudo leer la copia local',e);}
+      try{
+        db=await openDatabase();
+        const saved=await dbGet('main');
+        if(validState(saved)){state=saved;storageMode='indexeddb';return;}
+        if(saved!==undefined){throw new Error('La base IndexedDB contiene datos no reconocidos; no se sobrescribió.');}
+        if(validState(legacy)){state=legacy;storageMode='localstorage';return;}
+        state={providers:[],cuts:[],theme:'light'};
+        await dbPut(state,'main');
+        storageMode='indexeddb';
+      }catch(error){
+        console.error('IndexedDB no disponible; se conserva el almacenamiento anterior',error);
+        storageMode='localstorage';
+        if(validState(legacy))state=legacy;
+        else state={providers:[],cuts:[],theme:'light'};
+        showToast('Tus datos siguen en el almacenamiento original. Puedes exportar una copia antes de migrar.');
+      }
+    }
+    function save(){const snapshot=JSON.parse(JSON.stringify(state));const task=saveQueue.then(async()=>{if(storageMode==='indexeddb'&&db)await dbPut(snapshot,'main');else localStorage.setItem(STORE_KEY,JSON.stringify(snapshot));await updateStorageBar();return true;}).catch(error=>{console.error('Error guardando SY CROP',error);showToast('No se pudo guardar. Revisa el espacio disponible y no cierres la aplicación.');return false;});saveQueue=task;return task;}
+    function formatMB(bytes){return(bytes/(1024*1024)).toFixed(2).replace('.',',')+' MB';}
+    async function updateStorageBar(){const fill=$('storageFill'),label=$('storageLabel');if(!fill||!label)return;const photos=(state.cuts||[]).filter(c=>c.photo).length;let used=0,quota=0;if(navigator.storage&&navigator.storage.estimate){try{const e=await navigator.storage.estimate();used=e.usage||0;quota=e.quota||0;}catch(_){}}
+      if(!quota){try{used=(localStorage.getItem(STORE_KEY)||'').length*2;}catch(_){}quota=5*1024*1024;}
+      const pct=quota?Math.min(100,Math.round(used/quota*100)):0;fill.style.width=pct+'%';fill.classList.toggle('warn',pct>=70&&pct<90);fill.classList.toggle('danger',pct>=90);
+      label.textContent=`${formatMB(used)} usados de ${formatMB(quota)} · ${pct}% del espacio del sitio · ${photos} foto(s) · ${storageMode==='indexeddb'?'IndexedDB':'localStorage (pendiente de migrar)'}`;
+    }
+    function cloneState(value){return JSON.parse(JSON.stringify(value));}
+    function makeBackup(data=state,pdfReports=[]){
+      return {app:'SY CROP',format:'sy-crop-backup',version:1,backupVersion:1,exportedAt:new Date().toISOString(),state:cloneState(data),pdfReports};
+    }
+    function downloadJson(payload,filename){
+      const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement('a');a.href=url;a.download=filename;
+      document.body.appendChild(a);a.click();a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),1500);
+    }
+    async function exportBackup(){
+      const btn=$('exportDataBtn');
+      if(btn){btn.disabled=true;btn.textContent='Preparando copia…';}
+      try{
+        if(!window.jspdf?.jsPDF)throw new Error('No se pudo cargar el generador PDF. Conéctate a Internet y vuelve a intentarlo.');
+        const months=[...new Set(state.cuts.map(c=>c.date?.slice(0,7)).filter(Boolean))].sort();
+        const pdfReports=[];
+        for(const provider of state.providers){
+          for(const month of months){
+            if(!state.cuts.some(c=>c.providerId===provider.id&&c.date?.startsWith(month)))continue;
+            const pdf=await exportPDF(provider.id,'sergio','backup',month);
+            if(pdf)pdfReports.push(pdf);
+          }
         }
+        const stamp=new Date().toISOString().slice(0,10);
+        downloadJson(makeBackup(state,pdfReports),`sy-crop-copia-completa-${stamp}.json`);
+        showToast(`Copia lista: ${state.providers.length} proveedor(es), ${state.cuts.length} corte(s) y ${pdfReports.length} PDF.`);
+      }catch(error){console.error(error);showToast(error.message||'No se pudo crear la copia.');}
+      finally{if(btn){btn.disabled=false;btn.textContent='Exportar copia de seguridad';}}
     }
-
-    function approxStorageKB() {
-        try {
-            return Math.round((localStorage.getItem(STORE_KEY) || '').length * 2 / 1024);
-        } catch (_) {
-            return 0;
+    function newId(){return crypto.randomUUID?crypto.randomUUID():('id-'+Date.now()+'-'+Math.random().toString(16).slice(2));}
+    function mergeStates(base,incoming){
+      const result=cloneState(validState(base)?base:{providers:[],cuts:[],theme:'light'});
+      const providerIds=new Map();
+      for(const p of incoming.providers){
+        const sameId=result.providers.find(x=>x.id===p.id);
+        if(sameId&&sameId.name===p.name){providerIds.set(p.id,sameId.id);continue;}
+        const sameName=result.providers.find(x=>x.name.trim().toLocaleLowerCase()===p.name.trim().toLocaleLowerCase());
+        if(sameName){providerIds.set(p.id,sameName.id);continue;}
+        const replacement=sameId?{...p,id:newId()}:{...p};
+        result.providers.push(replacement);providerIds.set(p.id,replacement.id);
+      }
+      for(const c of incoming.cuts){
+        const mappedProvider=providerIds.get(c.providerId)||result.providers.find(p=>p.id===c.providerId)?.id;
+        if(!mappedProvider)continue;
+        const candidate={...c,providerId:mappedProvider};
+        const sameId=result.cuts.find(x=>x.id===candidate.id);
+        if(!sameId){result.cuts.push(candidate);continue;}
+        if(JSON.stringify(sameId)!==JSON.stringify(candidate))result.cuts.push({...candidate,id:newId()});
+      }
+      if(!result.theme&&incoming.theme)result.theme=incoming.theme;
+      return result;
+    }
+    function dbPutMany(entries){
+      return new Promise((resolve,reject)=>{
+        if(!db){reject(new Error('IndexedDB no está abierta'));return;}
+        const tx=db.transaction(DB_STORE,'readwrite'),store=tx.objectStore(DB_STORE);
+        entries.forEach(item=>store.put(item.value,item.key));
+        tx.oncomplete=()=>resolve(true);
+        tx.onerror=()=>reject(tx.error||new Error('No se pudo guardar la copia en IndexedDB'));
+        tx.onabort=()=>reject(tx.error||new Error('Transacción cancelada'));
+      });
+    }
+    async function migrateToIndexedDB(){
+      const btn=$('migrateDataBtn');
+      if(storageMode==='indexeddb'){showToast('Este dispositivo ya está usando IndexedDB.');return;}
+      if(btn){btn.disabled=true;btn.textContent='Protegiendo datos…';}
+      try{
+        await saveQueue;
+        let legacy;
+        try{legacy=JSON.parse(localStorage.getItem(STORE_KEY));}catch(_){throw new Error('No se pudo leer el almacenamiento original.');}
+        if(!validState(legacy))throw new Error('No se encontraron datos válidos para migrar.');
+        if(!db)db=await openDatabase();
+        const current=await dbGet('main');
+        const source=validState(current)?mergeStates(current,legacy):cloneState(legacy);
+        const backupKey='backup-before-migration-'+Date.now();
+        const backup=makeBackup(legacy);
+        await dbPutMany([{key:backupKey,value:backup},{key:'main',value:source}]);
+        const [verified,verifiedBackup]=await Promise.all([dbGet('main'),dbGet(backupKey)]);
+        if(!validState(verified)||JSON.stringify(verified)!==JSON.stringify(source)||!verifiedBackup||!validState(verifiedBackup.data)||JSON.stringify(verifiedBackup.data)!==JSON.stringify(legacy)){
+          throw new Error('La verificación no coincidió. El almacenamiento original se mantiene intacto.');
         }
+        state=verified;storageMode='indexeddb';
+        try{if(navigator.storage?.persist)await navigator.storage.persist();}catch(_){}
+        await updateStorageBar();renderAll();
+        showToast('¡Migración verificada! Tus datos originales siguen conservados.');
+      }catch(error){
+        console.error('Migración SY CROP fallida',error);
+        showToast(error.message||'No se pudo migrar. Tus datos originales siguen intactos.');
+      }finally{
+        if(btn){btn.disabled=storageMode==='indexeddb';btn.textContent=storageMode==='indexeddb'?'Datos protegidos en IndexedDB':'Migrar y proteger mis datos';}
+        updateStorageBar();
+      }
+    }
+    let restoredPdfArchives=[];
+    function renderRestoredPdfArchives(){
+      const box=$('backupPdfList');if(!box)return;
+      if(!restoredPdfArchives.length){box.classList.add('hidden');box.innerHTML='';return;}
+      box.classList.remove('hidden');
+      box.innerHTML='<strong>PDF incluidos en la copia importada</strong><p class="muted">Descarga y guarda estos informes en tu dispositivo.</p>'+
+        restoredPdfArchives.map((pdf,i)=>`<div class="backup-pdf-row"><span>${escapeHTML(pdf.filename||'informe.pdf')}</span><button type="button" class="secondary" data-backup-pdf="${i}">Descargar PDF</button></div>`).join('');
+    }
+    async function importBackupFile(file){
+      if(!file)return;
+      try{
+        const parsed=JSON.parse(await file.text());
+        const incoming=validState(parsed?.state)?parsed.state:(validState(parsed?.data)?parsed.data:(validState(parsed)?parsed:null));
+        if(!incoming)throw new Error('El archivo no tiene un respaldo SY CROP válido.');
+        const merged=mergeStates(state,incoming);
+        const addedProviders=merged.providers.length-state.providers.length;
+        const addedCuts=merged.cuts.length-state.cuts.length;
+        if(!addedProviders&&!addedCuts){showToast('No hay registros nuevos. Los datos actuales no se modificaron.');return;}
+        const previous=state;state=merged;
+        if(!(await save())){state=previous;throw new Error('No se pudo guardar la importación. Los datos actuales se conservaron.');}
+        restoredPdfArchives=Array.isArray(parsed.pdfReports)?parsed.pdfReports.filter(p=>p&&typeof p.filename==='string'&&typeof p.dataUrl==='string'&&p.dataUrl.startsWith('data:application/pdf')):[];
+        renderAll();renderRestoredPdfArchives();await updateStorageBar();
+        showToast(`Importación segura: ${addedProviders} proveedor(es) y ${addedCuts} corte(s) añadidos. No se reemplazaron registros.`);
+      }catch(error){console.error('Importación SY CROP fallida',error);showToast(error.message||'No se pudo importar el archivo.');}
+      finally{$('importDataFile').value='';}
     }
 
-    /** Recomprime todas las fotos ya guardadas a un tamaño más chico (libera espacio). */
-    function recompressAllPhotos(maxSide = 420, quality = 0.55) {
-        return Promise.all((state.cuts || []).map(c => {
-            if (!c.photo || !c.photo.startsWith('data:')) return Promise.resolve();
-            return new Promise(resolve => {
-                const img = new Image();
-                img.onload = () => {
-                    const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-                    const canvas = document.createElement('canvas');
-                    canvas.width = Math.max(1, Math.round(img.width * scale));
-                    canvas.height = Math.max(1, Math.round(img.height * scale));
-                    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-                    c.photo = canvas.toDataURL('image/jpeg', quality);
-                    resolve();
-                };
-                img.onerror = () => resolve();
-                img.src = c.photo;
-            });
-        }));
-    }
 
-    const STORAGE_LIMIT_BYTES = 5 * 1024 * 1024; // ~5 MB típico
-
-    function getStorageInfo() {
-        let used = 0;
-        try {
-            for (let i = 0; i < localStorage.length; i++) {
-                const k = localStorage.key(i);
-                const v = localStorage.getItem(k) || '';
-                used += (k.length + v.length) * 2; // UTF-16
-            }
-        } catch (_) {}
-        const limit = STORAGE_LIMIT_BYTES;
-        const pct = Math.min(100, Math.round((used / limit) * 100));
-        const photos = (state.cuts || []).filter(c => c.photo).length;
-        return { used, limit, pct, photos };
-    }
-
-    function formatMB(bytes) {
-        return (bytes / (1024 * 1024)).toFixed(2).replace('.', ',') + ' MB';
-    }
-
-    function updateStorageBar() {
-        const fill = $('storageFill');
-        const label = $('storageLabel');
-        if (!fill || !label) return;
-        const info = getStorageInfo();
-        fill.style.width = info.pct + '%';
-        fill.classList.toggle('warn', info.pct >= 70 && info.pct < 90);
-        fill.classList.toggle('danger', info.pct >= 90);
-        label.textContent = `${formatMB(info.used)} de ~${formatMB(info.limit)} · ${info.pct}% · ${info.photos} foto(s) guardada(s)`;
-    }
-
-    function compressDataUrl(dataUrl, maxSide = 420, quality = 0.55) {
+    function compressDataUrl(dataUrl, maxSide = 1400, quality = 0.78) {
         return new Promise(resolve => {
             if (!dataUrl || !String(dataUrl).startsWith('data:')) {
                 resolve(dataUrl || '');
@@ -122,8 +195,8 @@
                 canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
                 let q = quality;
                 let out = canvas.toDataURL('image/jpeg', q);
-                while (out.length > 90000 && q > 0.32) {
-                    q -= 0.07;
+                while (out.length > 650000 && q > 0.72) {
+                    q = Math.max(0.72, q - 0.03);
                     out = canvas.toDataURL('image/jpeg', q);
                 }
                 resolve(out);
@@ -149,11 +222,11 @@
         for (const c of state.cuts) {
             if (!c.photo) continue;
             const before = c.photo.length;
-            c.photo = await compressDataUrl(c.photo, 420, 0.52);
+            c.photo = await compressDataUrl(c.photo, 1400, 0.78);
             if (c.photo.length < before) changed++;
         }
-        if (!save()) {
-            showToast('Se comprimieron, pero no hubo espacio para guardar. Probá de nuevo o borrá algún corte.');
+        if (!(await save())) {
+            showToast('No se pudieron guardar los cambios de compresión. Tus fotos anteriores siguen guardadas.');
         } else {
             showToast(changed ? `Listo: ${changed} foto(s) optimizada(s). Se liberó espacio.` : 'Las fotos ya estaban optimizadas.');
         }
@@ -199,7 +272,7 @@
     }
 
     function setTab(tab) {
-        document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+    document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
         ['cuts', 'providers', 'reports'].forEach(t => $(t + 'Panel').classList.toggle('hidden', t !== tab));
         if (tab === 'providers') renderProviders();
         if (tab === 'reports') renderReports();
@@ -313,27 +386,21 @@
                 const img = new Image();
                 img.onerror = reject;
                 img.onload = () => {
-                    // Más agresivo: max 480px y calidad adaptativa para caber en localStorage
-                    const max = 480;
+                    // Compresión equilibrada: mantiene buena nitidez y solo reduce si hace falta.
+                    const max = 1400;
                     const scale = Math.min(1, max / Math.max(img.width, img.height, 1));
                     const canvas = document.createElement('canvas');
                     canvas.width = Math.max(1, Math.round(img.width * scale));
                     canvas.height = Math.max(1, Math.round(img.height * scale));
                     canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-                    let q = 0.62;
-                    let data = canvas.toDataURL('image/jpeg', q);
-                    // ~100 KB límite por foto
-                    while (data.length > 100000 && q > 0.35) {
-                        q -= 0.08;
-                        data = canvas.toDataURL('image/jpeg', q);
-                    }
-                    if (data.length > 120000) {
-                        // última pasada más chica
-                        const s2 = Math.min(1, 360 / Math.max(img.width, img.height, 1));
-                        canvas.width = Math.max(1, Math.round(img.width * s2));
-                        canvas.height = Math.max(1, Math.round(img.height * s2));
+                    let data = canvas.toDataURL('image/jpeg', 0.84);
+                    if (data.length > 650000) data = canvas.toDataURL('image/jpeg', 0.78);
+                    if (data.length > 950000) {
+                        const smaller = Math.min(1, 1200 / Math.max(img.width, img.height, 1));
+                        canvas.width = Math.max(1, Math.round(img.width * smaller));
+                        canvas.height = Math.max(1, Math.round(img.height * smaller));
                         canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-                        data = canvas.toDataURL('image/jpeg', 0.45);
+                        data = canvas.toDataURL('image/jpeg', 0.78);
                     }
                     resolve(data);
                 };
@@ -500,9 +567,7 @@
         const safe = provider.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '');
         const filename = `informe-${safe}-${m}.pdf`;
         const blob = doc.output('blob');
-        if (mode === 'backup') {
-            return { filename, dataUrl: doc.output('datauristring'), providerId, month: m };
-        }
+        if(mode==='backup')return {filename,dataUrl:doc.output('datauristring'),providerId,month:m};
         if (mode === 'view') {
             const url = URL.createObjectURL(blob);
             const win = window.open(url, '_blank');
@@ -538,128 +603,6 @@
         showToast('PDF generado para ' + provider.name + '.');
     }
 
-    // Copia completa: los PDF se generan para cada combinación proveedor/mes y se guardan dentro del JSON.
-    let restoredPdfArchives = [];
-
-    function downloadBlob(blob, filename) {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 30000);
-    }
-
-    async function exportFullBackup() {
-        const btn = $('exportDataBtn');
-        if (btn) { btn.disabled = true; btn.textContent = 'Preparando copia…'; }
-        try {
-            if (!window.jspdf?.jsPDF) throw new Error('No se pudo cargar el generador PDF. Conéctate a Internet y vuelve a intentarlo.');
-            const months = [...new Set(state.cuts.map(c => c.date?.slice(0, 7)).filter(Boolean))].sort();
-            const pdfReports = [];
-            for (const provider of state.providers) {
-                for (const month of months) {
-                    if (!state.cuts.some(c => c.providerId === provider.id && c.date?.startsWith(month))) continue;
-                    const report = await exportPDF(provider.id, 'sergio', 'backup', month);
-                    if (report) pdfReports.push(report);
-                }
-            }
-            const backup = {
-                app: 'SY CROP',
-                backupVersion: 1,
-                exportedAt: new Date().toISOString(),
-                state: {
-                    providers: state.providers,
-                    cuts: state.cuts,
-                    theme: state.theme || 'light'
-                },
-                pdfReports
-            };
-            const blob = new Blob([JSON.stringify(backup)], { type: 'application/json;charset=utf-8' });
-            const stamp = new Date().toISOString().slice(0, 10);
-            downloadBlob(blob, `sy-crop-copia-completa-${stamp}.json`);
-            showToast(`Copia completa lista: ${state.providers.length} proveedor(es), ${state.cuts.length} corte(s) y ${pdfReports.length} PDF.`);
-        } catch (err) {
-            console.error(err);
-            showToast(err.message || 'No se pudo crear la copia de seguridad.');
-        } finally {
-            if (btn) { btn.disabled = false; btn.textContent = 'Exportar copia completa (JSON + PDF)'; }
-        }
-    }
-
-    function renderRestoredPdfArchives() {
-        const box = $('backupPdfList');
-        if (!box) return;
-        if (!restoredPdfArchives.length) {
-            box.classList.add('hidden');
-            box.innerHTML = '';
-            return;
-        }
-        box.classList.remove('hidden');
-        box.innerHTML = '<strong>PDF incluidos en la copia importada</strong><p class="muted">Descarga y guarda estos informes en tu dispositivo.</p>' +
-            restoredPdfArchives.map((pdf, i) => `<div class="backup-pdf-row"><span>${escapeHTML(pdf.filename || 'informe.pdf')}</span><button type="button" class="secondary" data-backup-pdf="${i}">Descargar PDF</button></div>`).join('');
-    }
-
-    async function importFullBackup(file) {
-        if (!file) return;
-        try {
-            const backup = JSON.parse(await file.text());
-            const incoming = backup?.state;
-            if (backup?.app !== 'SY CROP' || backup?.backupVersion !== 1 ||
-                !Array.isArray(incoming?.providers) || !Array.isArray(incoming?.cuts)) {
-                throw new Error('El archivo no es una copia válida de SY CROP.');
-            }
-            const previous = state;
-            const next = {
-                ...state,
-                providers: [...state.providers],
-                cuts: [...state.cuts]
-            };
-            const providerMap = new Map();
-            const normalized = value => String(value || '').trim().toLocaleLowerCase();
-            for (const source of incoming.providers) {
-                if (!source || !source.id || !String(source.name || '').trim()) continue;
-                let target = next.providers.find(p => p.id === source.id) ||
-                    next.providers.find(p => normalized(p.name) === normalized(source.name));
-                if (!target) {
-                    target = { ...source };
-                    if (next.providers.some(p => p.id === target.id)) target.id = crypto.randomUUID();
-                    next.providers.push(target);
-                }
-                providerMap.set(source.id, target.id);
-            }
-            let addedCuts = 0;
-            for (const source of incoming.cuts) {
-                if (!source || !source.id || !providerMap.has(source.providerId)) continue;
-                const mappedProviderId = providerMap.get(source.providerId);
-                const signature = c => [c.providerId, c.date, normalized(c.model), Number(c.pieces), Number(c.price)].join('|');
-                const exists = next.cuts.some(c => c.id === source.id ||
-                    signature({ ...c, providerId: c.providerId }) === signature({ ...source, providerId: mappedProviderId }));
-                if (exists) continue;
-                next.cuts.push({ ...source, id: next.cuts.some(c => c.id === source.id) ? crypto.randomUUID() : source.id, providerId: mappedProviderId });
-                addedCuts++;
-            }
-            state = next;
-            if (!save()) {
-                state = previous;
-                throw new Error('No hay espacio suficiente para importar los registros. No se modificaron los datos actuales.');
-            }
-            restoredPdfArchives = Array.isArray(backup.pdfReports)
-                ? backup.pdfReports.filter(p => p && typeof p.filename === 'string' && typeof p.dataUrl === 'string' && p.dataUrl.startsWith('data:application/pdf'))
-                : [];
-            renderAll();
-            renderRestoredPdfArchives();
-            showToast(`Importación lista: ${addedCuts} corte(s) nuevo(s). Los datos actuales se conservaron.`);
-        } catch (err) {
-            console.error(err);
-            showToast(err.message || 'No se pudo importar la copia.');
-        } finally {
-            $('importDataFile').value = '';
-        }
-    }
-
     function loadImage(src) {
         return new Promise((resolve, reject) => {
             const img = new Image();
@@ -668,19 +611,27 @@
             img.src = src;
         });
     }
-    document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
-    $('exportDataBtn').addEventListener('click', exportFullBackup);
-    $('importDataBtn').addEventListener('click', () => $('importDataFile').click());
-    $('importDataFile').addEventListener('change', e => importFullBackup(e.target.files?.[0]));
-    $('backupPdfList').addEventListener('click', e => {
-        const button = e.target.closest('[data-backup-pdf]');
-        if (!button) return;
-        const pdf = restoredPdfArchives[Number(button.dataset.backupPdf)];
-        if (!pdf) return;
-        const raw = pdf.dataUrl.split(',')[1] || '';
-        const bytes = Uint8Array.from(atob(raw), c => c.charCodeAt(0));
-        downloadBlob(new Blob([bytes], { type: 'application/pdf' }), pdf.filename);
+    await initializeStorage();
+    await updateStorageBar();
+    $('optimizePhotosBtn').addEventListener('click', optimizeExistingPhotos);
+    $('migrateDataBtn').addEventListener('click', migrateToIndexedDB);
+    $('exportDataBtn').addEventListener('click', exportBackup);
+    $('importDataBtn').addEventListener('click', ()=>$('importDataFile').click());
+    $('importDataFile').addEventListener('change',e=>importBackupFile(e.target.files?.[0]));
+    $('backupPdfList').addEventListener('click',e=>{
+      const button=e.target.closest('[data-backup-pdf]');if(!button)return;
+      const pdf=restoredPdfArchives[Number(button.dataset.backupPdf)];if(!pdf)return;
+      const raw=pdf.dataUrl.split(',')[1]||'';
+      const bytes=Uint8Array.from(atob(raw),ch=>ch.charCodeAt(0));
+      const blob=new Blob([bytes],{type:'application/pdf'});
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement('a');link.href=url;link.download=pdf.filename;
+      document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
     });
+    $('migrateDataBtn').disabled=storageMode==='indexeddb';
+    $('migrateDataBtn').textContent=storageMode==='indexeddb'?'Datos protegidos en IndexedDB':'Migrar y proteger mis datos';
+
+    document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
     $('monthFilter').value = monthISO();
     $('monthFilter').addEventListener('change', renderAll);
     $('cutSearch').addEventListener('input', renderCuts);
@@ -715,7 +666,7 @@
         $('cutPhoto').value = '';
         renderPhotoPreview();
     });
-    $('cutForm').addEventListener('submit', e => {
+    $('cutForm').addEventListener('submit', async e => {
         e.preventDefault();
         const id = $('cutId').value || crypto.randomUUID();
         const old = state.cuts.find(c => c.id === id);
@@ -738,7 +689,7 @@
         if (ix >= 0) state.cuts[ix] = c;
         else state.cuts.push(c);
 
-        if (save()) {
+        if (await save()) {
             closeCut();
             renderAll();
             showToast(ix >= 0 ? 'Corte actualizado.' : 'Corte guardado.');
@@ -750,7 +701,7 @@
             c.photo = '';
             if (ix >= 0) state.cuts[ix] = c;
             else state.cuts[state.cuts.length - 1] = c;
-            if (save()) {
+            if (await save()) {
                 photoData = '';
                 closeCut();
                 renderAll();
@@ -772,7 +723,7 @@
         $('providerForm').classList.add('hidden');
         $('providerForm').reset();
     });
-    $('providerForm').addEventListener('submit', e => {
+    $('providerForm').addEventListener('submit', async e => {
         e.preventDefault();
         const name = $('providerName').value.trim();
         if (!name) return;
@@ -785,7 +736,7 @@
             name,
             createdAt: new Date().toISOString()
         });
-        if (!save()) return;
+        if (!(await save())) { state.providers.pop(); return; }
         $('providerForm').reset();
         $('providerForm').classList.add('hidden');
         renderAll();
@@ -800,15 +751,16 @@
         }
         if (del) {
             const c = state.cuts.find(c => c.id === del.dataset.delete);
-            if (c) askConfirm('Eliminar corte', '¿Eliminar el corte “' + c.model + '”? Esta acción no se puede deshacer.', () => {
+            if (c) askConfirm('Eliminar corte', '¿Eliminar el corte “' + c.model + '”? Esta acción no se puede deshacer.', async () => {
+                const previousCuts = state.cuts;
                 state.cuts = state.cuts.filter(x => x.id !== c.id);
-                save();
+                if (!(await save())) { state.cuts = previousCuts; return; }
                 renderAll();
                 showToast('Corte eliminado.');
             });
         }
     });
-    $('providersList').addEventListener('click', e => {
+    $('providersList').addEventListener('click', async e => {
         const edit = e.target.closest('[data-provider-edit]'),
             del = e.target.closest('[data-provider-delete]');
         if (edit) {
@@ -825,8 +777,9 @@
                 showToast('Ya existe un proveedor con ese nombre.');
                 return;
             }
+            const previousName = p.name;
             p.name = trimmed;
-            save();
+            if (!(await save())) { p.name = previousName; return; }
             renderAll();
             showToast('Proveedor actualizado.');
         }
@@ -834,10 +787,12 @@
             const p = getProvider(del.dataset.providerDelete);
             if (!p) return;
             const count = state.cuts.filter(c => c.providerId === p.id).length;
-            askConfirm('Eliminar proveedor', `¿Eliminar “${p.name}”? También se eliminarán ${count} corte(s) asociado(s). Esta acción no se puede deshacer.`, () => {
+            askConfirm('Eliminar proveedor', `¿Eliminar “${p.name}”? También se eliminarán ${count} corte(s) asociado(s). Esta acción no se puede deshacer.`, async () => {
+                const previousProviders = state.providers;
+                const previousCuts = state.cuts;
                 state.providers = state.providers.filter(x => x.id !== p.id);
                 state.cuts = state.cuts.filter(c => c.providerId !== p.id);
-                save();
+                if (!(await save())) { state.providers = previousProviders; state.cuts = previousCuts; return; }
                 renderAll();
                 showToast('Proveedor eliminado.');
             });
@@ -858,11 +813,15 @@
         closeConfirm();
         if (fn) fn();
     });
-    $('themeBtn').addEventListener('click', () => {
+    $('themeBtn').addEventListener('click', async () => {
         state.theme = state.theme === 'dark' ? 'light' : 'dark';
         document.body.classList.toggle('dark', state.theme === 'dark');
         $('themeBtn').textContent = state.theme === 'dark' ? '☾' : '☼';
-        save();
+        if (!(await save())) {
+            state.theme = state.theme === 'dark' ? 'light' : 'dark';
+            document.body.classList.toggle('dark', state.theme === 'dark');
+            $('themeBtn').textContent = state.theme === 'dark' ? '☾' : '☼';
+        }
     });
     document.addEventListener('keydown', e => {
         if (e.key === 'Escape') {
