@@ -85,8 +85,8 @@
             c.photo = await compressDataUrl(c.photo, 1400, 0.78);
             if (c.photo.length < before) changed++;
         }
-        if (!save()) {
-            showToast('Se comprimieron, pero no hubo espacio para guardar. Probá de nuevo o borrá algún corte.');
+        if (!(await save())) {
+            showToast('No se pudieron guardar los cambios de compresión. Tus fotos anteriores siguen guardadas.');
         } else {
             showToast(changed ? `Listo: ${changed} foto(s) optimizada(s). Se liberó espacio.` : 'Las fotos ya estaban optimizadas.');
         }
@@ -532,7 +532,7 @@
         if (ix >= 0) state.cuts[ix] = c;
         else state.cuts.push(c);
 
-        if (save()) {
+        if (await save()) {
             closeCut();
             renderAll();
             showToast(ix >= 0 ? 'Corte actualizado.' : 'Corte guardado.');
@@ -544,7 +544,7 @@
             c.photo = '';
             if (ix >= 0) state.cuts[ix] = c;
             else state.cuts[state.cuts.length - 1] = c;
-            if (save()) {
+            if (await save()) {
                 photoData = '';
                 closeCut();
                 renderAll();
@@ -579,7 +579,7 @@
             name,
             createdAt: new Date().toISOString()
         });
-        if (!save()) return;
+        if (!(await save())) { state.providers.pop(); return; }
         $('providerForm').reset();
         $('providerForm').classList.add('hidden');
         renderAll();
@@ -596,7 +596,7 @@
             const c = state.cuts.find(c => c.id === del.dataset.delete);
             if (c) askConfirm('Eliminar corte', '¿Eliminar el corte “' + c.model + '”? Esta acción no se puede deshacer.', async () => {
                 state.cuts = state.cuts.filter(x => x.id !== c.id);
-                save();
+                if (!(await save())) return;
                 renderAll();
                 showToast('Corte eliminado.');
             });
@@ -619,8 +619,9 @@
                 showToast('Ya existe un proveedor con ese nombre.');
                 return;
             }
+            const previousName = p.name;
             p.name = trimmed;
-            save();
+            if (!(await save())) { p.name = previousName; return; }
             renderAll();
             showToast('Proveedor actualizado.');
         }
@@ -631,7 +632,7 @@
             askConfirm('Eliminar proveedor', `¿Eliminar “${p.name}”? También se eliminarán ${count} corte(s) asociado(s). Esta acción no se puede deshacer.`, async () => {
                 state.providers = state.providers.filter(x => x.id !== p.id);
                 state.cuts = state.cuts.filter(c => c.providerId !== p.id);
-                save();
+                if (!(await save())) return;
                 renderAll();
                 showToast('Proveedor eliminado.');
             });
@@ -656,7 +657,11 @@
         state.theme = state.theme === 'dark' ? 'light' : 'dark';
         document.body.classList.toggle('dark', state.theme === 'dark');
         $('themeBtn').textContent = state.theme === 'dark' ? '☾' : '☼';
-        save();
+        if (!(await save())) {
+            state.theme = state.theme === 'dark' ? 'light' : 'dark';
+            document.body.classList.toggle('dark', state.theme === 'dark');
+            $('themeBtn').textContent = state.theme === 'dark' ? '☾' : '☼';
+        }
     });
     document.addEventListener('keydown', e => {
         if (e.key === 'Escape') {
