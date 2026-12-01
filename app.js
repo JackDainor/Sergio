@@ -434,175 +434,130 @@
             showToast('No se pudo cargar el generador de PDF. Comprueba tu conexión e inténtalo de nuevo.');
             return;
         }
-        const {
-            jsPDF
-        } = window.jspdf;
-        const doc = new jsPDF({
-            orientation: 'portrait',
-            unit: 'mm',
-            format: 'a4'
-        });
-        const pageW = 210,
-            pageH = 297,
-            margin = 9;
-        let y = 10;
-        doc.setFillColor(25, 59, 50);
-        doc.roundedRect(margin, y, pageW - margin * 2, 23, 2, 2, 'F');
-        doc.setTextColor(255, 255, 255);
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(15);
-        doc.text('INFORME MENSUAL DE COSTURA', margin + 5, y + 8);
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(9);
-        doc.text(`Proveedor: ${provider.name}`, margin + 5, y + 14);
-        doc.text(`Mes: ${monthName(m)}`, pageW - margin - 5, y + 14, {
-            align: 'right'
-        });
-        y += 29;
-        doc.setTextColor(45, 65, 55);
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(8);
-        doc.text('FOTO / MODELO', margin + 2, y + 4);
-        doc.text('PRENDAS', 100, y + 4, {
-            align: 'center'
-        });
-        doc.text('PRECIO / PRENDA', 137, y + 4, {
-            align: 'center'
-        });
-        doc.text('TOTAL', pageW - margin - 2, y + 4, {
-            align: 'right'
-        });
-        y += 7;
-        // Leave space at bottom for totals bar + QR
-        const footerY = pageH - 52;
-        const available = footerY - y - 4;
-        const rowH = Math.min(29, Math.max(13, available / cuts.length));
-        let totalPieces = 0,
-            totalMoney = 0;
-        cuts.forEach((c, i) => {
-            if (y + rowH > footerY - 2) return;
-            const bg = i % 2 === 0 ? [246, 249, 246] : [255, 255, 255];
-            doc.setFillColor(...bg);
-            doc.roundedRect(margin, y, pageW - margin * 2, rowH, 1, 1, 'F');
-            doc.setDrawColor(225, 233, 227);
-            doc.roundedRect(margin, y, pageW - margin * 2, rowH, 1, 1, 'S');
-            const photoX = margin + 2,
-                photoY = y + 1.5,
-                photoW = Math.min(23, rowH - 3),
-                photoH = photoW;
-            if (c.photo && rowH >= 15) {
-                try {
-                    doc.addImage(c.photo, 'JPEG', photoX, photoY, photoW, photoH, undefined, 'FAST');
-                } catch (e) {}
-            } else {
-                doc.setFillColor(231, 241, 234);
-                doc.rect(photoX, photoY, photoW, Math.min(photoH, rowH - 3), 'F');
-            }
-            const modelX = photoX + photoW + 3;
-            doc.setTextColor(35, 54, 44);
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+        const pageW = 210, pageH = 297, margin = 9;
+        const cutsPerPage = 7, rowH = 27;
+        const totalPieces = cuts.reduce((sum, c) => sum + (Number(c.pieces) || 0), 0);
+        const totalMoney = cuts.reduce((sum, c) => sum + cutTotal(c), 0);
+        const pageCount = Math.ceil(cuts.length / cutsPerPage);
+        function drawHeader() {
+            let y = 10;
+            doc.setFillColor(25, 59, 50);
+            doc.roundedRect(margin, y, pageW - margin * 2, 23, 2, 2, 'F');
+            doc.setTextColor(255, 255, 255);
             doc.setFont('helvetica', 'bold');
-            doc.setFontSize(rowH < 17 ? 7 : 8);
-            const modelLines = doc.splitTextToSize(c.model, Math.max(30, 53 - photoW));
-            doc.text(modelLines.slice(0, 2), modelX, y + Math.min(7, rowH / 2 + 1));
+            doc.setFontSize(15);
+            doc.text('INFORME MENSUAL DE COSTURA', margin + 5, y + 8);
             doc.setFont('helvetica', 'normal');
-            doc.setFontSize(6.5);
-            if (rowH >= 18) doc.text(c.date, modelX, y + rowH - 3);
-            doc.setFontSize(8);
-            doc.text(Number(c.pieces).toLocaleString('es-ES'), 100, y + rowH / 2 + 1, {
-                align: 'center'
-            });
-            doc.text(money(c.price), 137, y + rowH / 2 + 1, {
-                align: 'center'
-            });
-            doc.setFont('helvetica', 'bold');
-            doc.text(money(cutTotal(c)), pageW - margin - 2, y + rowH / 2 + 1, {
-                align: 'right'
-            });
-            totalPieces += Number(c.pieces) || 0;
-            totalMoney += cutTotal(c);
-            y += rowH + 1;
-        });
-        if (y >= footerY - 2) {
+            doc.setFontSize(9);
+            doc.text('Proveedor: ' + provider.name, margin + 5, y + 14);
+            doc.text('Mes: ' + monthName(m), pageW - margin - 5, y + 14, { align: 'right' });
             doc.setFontSize(7);
-            doc.setTextColor(170, 50, 50);
-            doc.text('Aviso: el número de cortes excede el espacio disponible; algunos registros pueden no aparecer.', margin, y + 3);
+            doc.text('Página ' + currentPage + ' de ' + pageCount, pageW - margin - 5, y + 19, { align: 'right' });
+            y += 29;
+            doc.setTextColor(45, 65, 55);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8);
+            doc.text('FOTO / MODELO', margin + 2, y + 4);
+            doc.text('PRENDAS', 100, y + 4, { align: 'center' });
+            doc.text('PRECIO / PRENDA', 137, y + 4, { align: 'center' });
+            doc.text('TOTAL', pageW - margin - 2, y + 4, { align: 'right' });
+            return y + 7;
         }
-        // Totals bar (left side, narrower to leave room for QR)
-        const sy = pageH - 48;
-        const barW = pageW - margin * 2 - 42;
-        doc.setFillColor(232, 242, 236);
-        doc.roundedRect(margin, sy, barW, 16, 2, 2, 'F');
-        doc.setTextColor(45, 105, 85);
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(8);
-        doc.text(`Total de cortes: ${cuts.length}`, margin + 4, sy + 6);
-        doc.text(`Total de prendas: ${totalPieces.toLocaleString('es-ES')}`, margin + 4, sy + 12);
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(11);
-        doc.text(`TOTAL DEL MES: ${money(totalMoney)}`, margin + barW - 4, sy + 9.5, {
-            align: 'right'
-        });
-        // QR de pagamento (Pix) en la parte inferior derecha
-        try {
-            const qrFile = qrKey === 'irma' ? './qr-irma.png' : './qr-sergio.png';
-            const qrImg = await loadImage(qrFile);
-            const qrSize = 36;
-            const qrX = pageW - margin - qrSize;
-            const qrY = pageH - 48;
-            doc.addImage(qrImg, 'PNG', qrX, qrY, qrSize, qrSize);
+        async function drawFooter() {
+            const sy = pageH - 48;
+            const barW = pageW - margin * 2 - 42;
+            doc.setFillColor(232, 242, 236);
+            doc.roundedRect(margin, sy, barW, 16, 2, 2, 'F');
+            doc.setTextColor(45, 105, 85);
             doc.setFont('helvetica', 'normal');
-            doc.setFontSize(5.5);
-            doc.setTextColor(80, 90, 85);
-            const who = qrKey === 'irma' ? 'Irma' : 'Sergio';
-            doc.text('Pix · ' + who, qrX + qrSize / 2, qrY + qrSize + 3.5, { align: 'center' });
-        } catch (err) {
-            console.warn('No se pudo cargar el QR', err);
+            doc.setFontSize(8);
+            doc.text('Total de cortes: ' + cuts.length, margin + 4, sy + 6);
+            doc.text('Total de prendas: ' + totalPieces.toLocaleString('es-ES'), margin + 4, sy + 12);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(11);
+            doc.text('TOTAL DEL MES: ' + money(totalMoney), margin + barW - 4, sy + 9.5, { align: 'right' });
+            try {
+                const qrFile = qrKey === 'irma' ? './qr-irma.png' : './qr-sergio.png';
+                const qrImg = await loadImage(qrFile);
+                const qrSize = 36;
+                const qrX = pageW - margin - qrSize;
+                const qrY = pageH - 48;
+                doc.addImage(qrImg, 'PNG', qrX, qrY, qrSize, qrSize);
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(5.5);
+                doc.setTextColor(80, 90, 85);
+                const who = qrKey === 'irma' ? 'Irma' : 'Sergio';
+                doc.text('Pix · ' + who, qrX + qrSize / 2, qrY + qrSize + 3.5, { align: 'center' });
+            } catch (err) { console.warn('No se pudo cargar el QR', err); }
+            doc.setTextColor(120, 130, 123);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(6);
+            doc.text('Generado desde SY CROP · Valores en reales brasileños (BRL)', pageW / 2, pageH - 4, { align: 'center' });
         }
-        doc.setTextColor(120, 130, 123);
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(6);
-        doc.text('Generado desde SY CROP · Valores en reales brasileños (BRL)', pageW / 2, pageH - 4, {
-            align: 'center'
-        });
+        for (let page = 0; page < pageCount; page++) {
+            if (page > 0) doc.addPage();
+            const currentPage = page + 1;
+            let y = drawHeader();
+            const pageCuts = cuts.slice(page * cutsPerPage, (page + 1) * cutsPerPage);
+            pageCuts.forEach((c, index) => {
+                const globalIndex = page * cutsPerPage + index;
+                const bg = globalIndex % 2 === 0 ? [246, 249, 246] : [255, 255, 255];
+                doc.setFillColor(...bg);
+                doc.roundedRect(margin, y, pageW - margin * 2, rowH, 1, 1, 'F');
+                doc.setDrawColor(225, 233, 227);
+                doc.roundedRect(margin, y, pageW - margin * 2, rowH, 1, 1, 'S');
+                const photoX = margin + 2, photoY = y + 2, photoW = 22, photoH = 22;
+                if (c.photo) {
+                    try { doc.addImage(c.photo, 'JPEG', photoX, photoY, photoW, photoH, undefined, 'FAST'); }
+                    catch (e) { doc.setFillColor(231, 241, 234); doc.rect(photoX, photoY, photoW, photoH, 'F'); }
+                } else {
+                    doc.setFillColor(231, 241, 234);
+                    doc.rect(photoX, photoY, photoW, photoH, 'F');
+                }
+                const modelX = photoX + photoW + 3;
+                doc.setTextColor(35, 54, 44);
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(8);
+                const modelLines = doc.splitTextToSize(c.model, 28);
+                doc.text(modelLines.slice(0, 2), modelX, y + 9);
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(6.5);
+                doc.text(c.date, modelX, y + 22);
+                doc.setFontSize(8);
+                doc.text(Number(c.pieces).toLocaleString('es-ES'), 100, y + 15, { align: 'center' });
+                doc.text(money(c.price), 137, y + 15, { align: 'center' });
+                doc.setFont('helvetica', 'bold');
+                doc.text(money(cutTotal(c)), pageW - margin - 2, y + 15, { align: 'right' });
+                y += rowH + 1;
+            });
+            await drawFooter();
+        }
         const safe = provider.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '');
-        const filename = `informe-${safe}-${m}.pdf`;
+        const filename = 'informe-' + safe + '-' + m + '.pdf';
         const blob = doc.output('blob');
-        if(mode==='backup')return {filename,dataUrl:doc.output('datauristring'),providerId,month:m};
+        if (mode === 'backup') return { filename, dataUrl: doc.output('datauristring'), providerId, month: m };
         if (mode === 'view') {
             const url = URL.createObjectURL(blob);
             const win = window.open(url, '_blank');
-            if (!win) {
-                doc.save(filename);
-                showToast('No se pudo abrir pestaña; se descargó el PDF.');
-            } else {
-                showToast('PDF abierto.');
-                setTimeout(() => URL.revokeObjectURL(url), 60000);
-            }
+            if (!win) { doc.save(filename); showToast('No se pudo abrir pestaña; se descargó el PDF.'); }
+            else { showToast('PDF abierto.'); setTimeout(() => URL.revokeObjectURL(url), 60000); }
             return;
         }
-        // Compartir si es posible (WhatsApp, Messenger, etc.), si no descargar
         try {
             const file = new File([blob], filename, { type: 'application/pdf' });
             if (navigator.canShare && navigator.canShare({ files: [file] })) {
-                await navigator.share({
-                    files: [file],
-                    title: `Informe ${provider.name} — ${monthName(m)}`,
-                    text: `Informe mensual de costura SY CROP — ${provider.name}`
-                });
+                await navigator.share({ files: [file], title: 'Informe ' + provider.name + ' — ' + monthName(m), text: 'Informe mensual de costura SY CROP — ' + provider.name });
                 showToast('PDF compartido.');
                 return;
             }
         } catch (shareErr) {
-            if (shareErr && shareErr.name === 'AbortError') {
-                showToast('Compartir cancelado.');
-                return;
-            }
-            // fallback to download
+            if (shareErr && shareErr.name === 'AbortError') { showToast('Compartir cancelado.'); return; }
         }
         doc.save(filename);
         showToast('PDF generado para ' + provider.name + '.');
     }
-
     function loadImage(src) {
         return new Promise((resolve, reject) => {
             const img = new Image();
