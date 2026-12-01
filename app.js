@@ -595,8 +595,9 @@
         if (del) {
             const c = state.cuts.find(c => c.id === del.dataset.delete);
             if (c) askConfirm('Eliminar corte', '¿Eliminar el corte “' + c.model + '”? Esta acción no se puede deshacer.', async () => {
+                const previousCuts = state.cuts;
                 state.cuts = state.cuts.filter(x => x.id !== c.id);
-                if (!(await save())) return;
+                if (!(await save())) { state.cuts = previousCuts; return; }
                 renderAll();
                 showToast('Corte eliminado.');
             });
@@ -630,9 +631,11 @@
             if (!p) return;
             const count = state.cuts.filter(c => c.providerId === p.id).length;
             askConfirm('Eliminar proveedor', `¿Eliminar “${p.name}”? También se eliminarán ${count} corte(s) asociado(s). Esta acción no se puede deshacer.`, async () => {
+                const previousProviders = state.providers;
+                const previousCuts = state.cuts;
                 state.providers = state.providers.filter(x => x.id !== p.id);
                 state.cuts = state.cuts.filter(c => c.providerId !== p.id);
-                if (!(await save())) return;
+                if (!(await save())) { state.providers = previousProviders; state.cuts = previousCuts; return; }
                 renderAll();
                 showToast('Proveedor eliminado.');
             });
