@@ -41,10 +41,131 @@
             localStorage.setItem(STORE_KEY, JSON.stringify(state));
             return true;
         } catch (e) {
-            showToast('No se pudo guardar. La foto puede ser demasiado grande; prueba con otra imagen.');
+            // QuotaExceeded: intentar sin la foto del último corte tocado
             return false;
         }
     }
+
+    function approxStorageKB() {
+        try {
+            return Math.round((localStorage.getItem(STORE_KEY) || '').length * 2 / 1024);
+        } catch (_) {
+            return 0;
+        }
+    }
+
+    /** Recomprime todas las fotos ya guardadas a un tamaño más chico (libera espacio). */
+    function recompressAllPhotos(maxSide = 420, quality = 0.55) {
+        return Promise.all((state.cuts || []).map(c => {
+            if (!c.photo || !c.photo.startsWith('data:')) return Promise.resolve();
+            return new Promise(resolve => {
+                const img = new Image();
+                img.onload = () => {
+                    const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+                    const canvas = document.createElement('canvas');
+                    canvas.width = Math.max(1, Math.round(img.width * scale));
+                    canvas.height = Math.max(1, Math.round(img.height * scale));
+                    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+                    c.photo = canvas.toDataURL('image/jpeg', quality);
+                    resolve();
+                };
+                img.onerror = () => resolve();
+                img.src = c.photo;
+            });
+        }));
+    }
+
+    const STORAGE_LIMIT_BYTES = 5 * 1024 * 1024; // ~5 MB típico
+
+    function getStorageInfo() {
+        let used = 0;
+        try {
+            for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                const v = localStorage.getItem(k) || '';
+                used += (k.length + v.length) * 2; // UTF-16
+            }
+        } catch (_) {}
+        const limit = STORAGE_LIMIT_BYTES;
+        const pct = Math.min(100, Math.round((used / limit) * 100));
+        const photos = (state.cuts || []).filter(c => c.photo).length;
+        return { used, limit, pct, photos };
+    }
+
+    function formatMB(bytes) {
+        return (bytes / (1024 * 1024)).toFixed(2).replace('.', ',') + ' MB';
+    }
+
+    function updateStorageBar() {
+        const fill = $('storageFill');
+        const label = $('storageLabel');
+        if (!fill || !label) return;
+        const info = getStorageInfo();
+        fill.style.width = info.pct + '%';
+        fill.classList.toggle('warn', info.pct >= 70 && info.pct < 90);
+        fill.classList.toggle('danger', info.pct >= 90);
+        label.textContent = `${formatMB(info.used)} de ~${formatMB(info.limit)} · ${info.pct}% · ${info.photos} foto(s) guardada(s)`;
+    }
+
+    function compressDataUrl(dataUrl, maxSide = 420, quality = 0.55) {
+        return new Promise(resolve => {
+            if (!dataUrl || !String(dataUrl).startsWith('data:')) {
+                resolve(dataUrl || '');
+                return;
+            }
+            const img = new Image();
+            img.onload = () => {
+                const scale = Math.min(1, maxSide / Math.max(img.width, img.height, 1));
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.max(1, Math.round(img.width * scale));
+                canvas.height = Math.max(1, Math.round(img.height * scale));
+                canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+                let q = quality;
+                let out = canvas.toDataURL('image/jpeg', q);
+                while (out.length > 90000 && q > 0.32) {
+                    q -= 0.07;
+                    out = canvas.toDataURL('image/jpeg', q);
+                }
+                resolve(out);
+            };
+            img.onerror = () => resolve(dataUrl);
+            img.src = dataUrl;
+        });
+    }
+
+    async function optimizeExistingPhotos() {
+        const withPhoto = (state.cuts || []).filter(c => c.photo);
+        if (!withPhoto.length) {
+            showToast('No hay fotos guardadas para comprimir.');
+            return;
+        }
+        const btn = $('optimizePhotosBtn');
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Comprimiendo…';
+        }
+        showToast(`Comprimiendo ${withPhoto.length} foto(s)…`);
+        let changed = 0;
+        for (const c of state.cuts) {
+            if (!c.photo) continue;
+            const before = c.photo.length;
+            c.photo = await compressDataUrl(c.photo, 420, 0.52);
+            if (c.photo.length < before) changed++;
+        }
+        if (!save()) {
+            showToast('Se comprimieron, pero no hubo espacio para guardar. Probá de nuevo o borrá algún corte.');
+        } else {
+            showToast(changed ? `Listo: ${changed} foto(s) optimizada(s). Se liberó espacio.` : 'Las fotos ya estaban optimizadas.');
+        }
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Comprimir fotos ya guardadas';
+        }
+        updateStorageBar();
+        renderAll();
+    }
+
+
 
     function escapeHTML(s) {
         return String(s ?? '').replace(/[&<>"']/g, c => ({
@@ -192,13 +313,29 @@
                 const img = new Image();
                 img.onerror = reject;
                 img.onload = () => {
-                    const max = 900,
-                        scale = Math.min(1, max / Math.max(img.width, img.height));
+                    // Más agresivo: max 480px y calidad adaptativa para caber en localStorage
+                    const max = 480;
+                    const scale = Math.min(1, max / Math.max(img.width, img.height, 1));
                     const canvas = document.createElement('canvas');
-                    canvas.width = Math.round(img.width * scale);
-                    canvas.height = Math.round(img.height * scale);
+                    canvas.width = Math.max(1, Math.round(img.width * scale));
+                    canvas.height = Math.max(1, Math.round(img.height * scale));
                     canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-                    resolve(canvas.toDataURL('image/jpeg', .78));
+                    let q = 0.62;
+                    let data = canvas.toDataURL('image/jpeg', q);
+                    // ~100 KB límite por foto
+                    while (data.length > 100000 && q > 0.35) {
+                        q -= 0.08;
+                        data = canvas.toDataURL('image/jpeg', q);
+                    }
+                    if (data.length > 120000) {
+                        // última pasada más chica
+                        const s2 = Math.min(1, 360 / Math.max(img.width, img.height, 1));
+                        canvas.width = Math.max(1, Math.round(img.width * s2));
+                        canvas.height = Math.max(1, Math.round(img.height * s2));
+                        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+                        data = canvas.toDataURL('image/jpeg', 0.45);
+                    }
+                    resolve(data);
                 };
                 img.src = reader.result;
             };
@@ -460,12 +597,35 @@
             return;
         }
         const ix = state.cuts.findIndex(x => x.id === id);
+        const prev = ix >= 0 ? { ...state.cuts[ix] } : null;
         if (ix >= 0) state.cuts[ix] = c;
         else state.cuts.push(c);
-        if (!save()) return;
-        closeCut();
-        renderAll();
-        showToast(ix >= 0 ? 'Corte actualizado.' : 'Corte guardado.');
+
+        if (save()) {
+            closeCut();
+            renderAll();
+            showToast(ix >= 0 ? 'Corte actualizado.' : 'Corte guardado.');
+            return;
+        }
+
+        // Quota llena: intentar sin foto
+        if (c.photo) {
+            c.photo = '';
+            if (ix >= 0) state.cuts[ix] = c;
+            else state.cuts[state.cuts.length - 1] = c;
+            if (save()) {
+                photoData = '';
+                closeCut();
+                renderAll();
+                showToast('Guardado sin foto: el almacenamiento del celular está lleno. Borrá cortes viejos o fotos para liberar espacio.');
+                return;
+            }
+        }
+
+        // Revertir cambio en memoria
+        if (prev) state.cuts[ix] = prev;
+        else state.cuts = state.cuts.filter(x => x.id !== id);
+        showToast('No se pudo guardar. Liberá espacio borrando cortes antiguos o quitando fotos.');
     });
     $('addProviderBtn').addEventListener('click', () => {
         $('providerForm').classList.remove('hidden');
