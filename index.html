@@ -63,12 +63,19 @@
   <section class="storage-box" id="storageBox">
     <div class="storage-head">
       <div>
-        <strong>Espacio del navegador</strong>
+        <strong>Espacio y protección de datos</strong>
         <p class="muted" id="storageLabel">Calculando…</p>
       </div>
       <button type="button" class="secondary" id="optimizePhotosBtn">Comprimir fotos ya guardadas</button>
     </div>
     <div class="storage-bar" aria-hidden="true"><span id="storageFill"></span></div>
+    <div class="storage-actions">
+      <button type="button" class="primary" id="migrateDataBtn">Migrar y proteger mis datos</button>
+      <button type="button" class="secondary" id="exportDataBtn">Exportar copia de seguridad</button>
+      <button type="button" class="secondary" id="importDataBtn">Importar copia de seguridad</button>
+      <input type="file" id="importDataFile" accept=".json,application/json" hidden>
+    </div>
+    <p class="storage-help">La importación agrega registros sin borrar ni reemplazar los actuales. La copia exportada incluye las fotografías.</p>
   </section>
 
   <footer><span>SY CROP · Moda femenina</span><span>Datos guardados de forma local en este dispositivo</span></footer>
