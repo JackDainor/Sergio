@@ -57,18 +57,25 @@
     <div class="section-heading"><div><h2>Informes mensuales</h2><p class="muted">Genera y comparte un PDF A4 separado para cada proveedor.</p></div></div>
     <div class="report-note">Cada informe incluye la foto del modelo, cantidad de prendas, precio por prenda, total por corte, el resultado final del mes y el QR de pago Pix (puedes elegir la cuenta de Irma o de Sergio) para facilitar el cobro.</div>
     <div id="reportsList" class="provider-grid"></div>
+    <div id="backupPdfList" class="backup-pdf-list hidden"></div>
     <div id="emptyReports" class="empty hidden"><div class="empty-art">▧</div><h3>Informes listos cuando los necesites</h3><p>Registra proveedores y cortes para generar sus PDF.</p></div>
   </section>
 
   <section class="storage-box" id="storageBox">
     <div class="storage-head">
       <div>
-        <strong>Espacio del navegador</strong>
+        <strong>Espacio y copias de seguridad</strong>
         <p class="muted" id="storageLabel">Calculando…</p>
       </div>
       <button type="button" class="secondary" id="optimizePhotosBtn">Comprimir fotos ya guardadas</button>
     </div>
     <div class="storage-bar" aria-hidden="true"><span id="storageFill"></span></div>
+    <div class="storage-actions">
+      <button type="button" class="primary" id="exportDataBtn">Exportar copia completa (JSON + PDF)</button>
+      <button type="button" class="secondary" id="importDataBtn">Importar copia de seguridad</button>
+      <input type="file" id="importDataFile" accept=".json,application/json" hidden>
+    </div>
+    <p class="storage-help">La copia incluye proveedores, cortes, fotografías y los informes PDF generados por proveedor y mes. Importar agrega los datos que falten sin borrar los actuales.</p>
   </section>
 
   <footer><span>SY CROP · Moda femenina</span><span>Datos guardados en este dispositivo</span></footer>
