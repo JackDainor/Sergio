@@ -57,6 +57,7 @@
     <div class="section-heading"><div><h2>Informes mensuales</h2><p class="muted">Genera y comparte un PDF A4 separado para cada proveedor.</p></div></div>
     <div class="report-note">Cada informe incluye la foto del modelo, cantidad de prendas, precio por prenda, total por corte, el resultado final del mes y el QR de pago Pix (puedes elegir la cuenta de Irma o de Sergio) para facilitar el cobro.</div>
     <div id="reportsList" class="provider-grid"></div>
+    <div id="backupPdfList" class="backup-pdf-list hidden"></div>
     <div id="emptyReports" class="empty hidden"><div class="empty-art">▧</div><h3>Informes listos cuando los necesites</h3><p>Registra proveedores y cortes para generar sus PDF.</p></div>
   </section>
 
@@ -75,7 +76,7 @@
       <button type="button" class="secondary" id="importDataBtn">Importar copia de seguridad</button>
       <input type="file" id="importDataFile" accept=".json,application/json" hidden>
     </div>
-    <p class="storage-help">Cada celular conserva sus propios datos. La importación agrega registros sin borrar ni reemplazar los actuales. La copia exportada incluye las fotografías.</p>
+    <p class="storage-help">Cada celular conserva sus propios datos. La importación agrega registros sin borrar ni reemplazar los actuales. La copia incluye fotografías e informes PDF por proveedor y mes.</p>
   </section>
 
   <footer><span>SY CROP · Moda femenina</span><span>Datos guardados de forma local en este dispositivo</span></footer>
